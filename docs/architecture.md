@@ -13,7 +13,7 @@
 | [buckyos/usdb-explorer](https://github.com/buckyos/usdb-explorer) | 公共 RPC、浏览器、水龙头 | 独立升级和配置，私有 API 不接其公网代理 |
 | [buckyos/buckyos](https://github.com/buckyos/buckyos) | Zone 身份、访问范围、Desktop、App 实例与平台资源 | 应用登录和节点授权分别校验 |
 
-界面建议继续使用 React、TypeScript 和 Vite，复用现有信息结构、中文和英文词条。管理服务候选为 Rust + Axum，便于沿用已有错误处理和 HTTP 经验。BuckyOS 首选 TypeScript 脚本应用承载同一份前端和轻量后端。具体运行时、密钥存储和证书能力先按目标版本验证。这些技术选型均为提案。
+[M1](m1.md) 采用 React、TypeScript 和 Vite 实现中文界面，Rust 与 Axum 提供本机管理服务。独立的 Python 采集器通过原子文件交付状态。BuckyOS 候选方案是 TypeScript 脚本应用承载同一份前端和轻量后端。具体运行时、密钥存储和证书能力需按目标版本验证。
 
 ## 进程和数据流
 

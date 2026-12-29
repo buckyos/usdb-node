@@ -2,9 +2,19 @@
 
 [服务架构](architecture.md) · [授权与隐私](authorization.md) · [快照 Schema](../contracts/snapshot.schema.json)
 
-所有路径均为设计提案。首版的数据平面只有读取能力，配对和撤销只修改管理授权。现有 CLI、控制台和 Explorer 都不提供以下接口。示例来自合成观测，时间以样例自己的 `served_at_ms` 为准。
+[M1 本机实现](m1.md) 注册下列五条接口，连接固定为 `local`。其余路径为设计提案。示例来自合成观测，时间以样例自己的 `served_at_ms` 为准。
 
-## 前端同源 API
+| 本机接口 | 当前行为 |
+| --- | --- |
+| `POST /api/v1/login` | 仅同源 JSON 请求体，唯一字段 `ticket`。成功设置 HttpOnly Cookie 并返回本标签页的 `proof` |
+| `GET /api/v1/session` | 返回 mode、subject、expires_in 和本机服务允许的权限上限。实际范围看快照的 scopes |
+| `GET /api/v1/connections` | 仅有一条记录，包含 id、alias 和 mode |
+| `GET /api/v1/connections/local/snapshot` | 校验快照后返回 v1 白名单字段。管理进程首次读取有效快照后固定节点和网络身份 |
+| `POST /api/v1/logout` | 服务端注销会话并清空 Cookie，返回 204 |
+
+除登录外，上述请求同时需要 Cookie 和 `X-USDBNode-Proof` 请求头。POST 必须携带匹配的 Origin。拒绝查询参数。节点 CLI、旧控制台和 Explorer 不提供这些接口。
+
+## 后续跨部署模式的同源 API
 
 Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端不得直连远端管理端口。所有响应禁止缓存，除明确的登录入口外，先认证再查连接或节点。状态变化只用 POST，并校验会话、Origin 和防伪令牌。
 

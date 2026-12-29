@@ -1,2 +1,7 @@
 __pycache__/
 *.py[cod]
+/target/
+/web/node_modules/
+/web/dist/
+/.usdbnode/
+/observations/

@@ -1,0 +1,25 @@
+[Unit]
+Description=USDBNode local read-only console
+After=local-fs.target
+
+[Service]
+Type=simple
+User=usdbnode
+Group=usdbnode
+UMask=0077
+RuntimeDirectory=usdbnode
+RuntimeDirectoryMode=0700
+ExecStart=/opt/usdbnode/usdbnode --state-dir /run/usdbnode serve --snapshot /var/lib/usdbnode-observations/current.json --web-dir /opt/usdbnode/web/dist
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/run/docker.sock
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

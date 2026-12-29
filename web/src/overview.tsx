@@ -1,0 +1,289 @@
+import {
+  Activity,
+  ArrowRight,
+  Blocks,
+  CheckCircle2,
+  CircleAlert,
+  Clock3,
+  Cpu,
+  Network,
+  ShieldCheck,
+} from 'lucide-react'
+import type { Member, Mining, NodeState, Phase, Service, Snapshot } from './api'
+
+const names: Record<Service, string> = {
+  bitcoin: 'Bitcoin Core',
+  balance_history: '余额历史',
+  usdb_indexer: '协议索引',
+  usdb_chain: 'USDB 链',
+}
+const phases: Record<Phase, string> = {
+  ready: '已就绪',
+  waiting: '等待中',
+  syncing: '同步中',
+  starting: '启动中',
+  stopped: '已停止',
+  failed: '异常',
+  unknown: '未知',
+}
+const members: Record<Member, string> = {
+  FIRST_NODE: '已确认首节点',
+  CONNECTED: '已连接',
+  SEED_REQUIRED: '缺少 Seed',
+  WAITING_FOR_PEERS: '等待对等节点',
+  SYNCING: '追赶链头',
+  UNKNOWN: '暂未确认',
+}
+const work: Record<Mining, string> = {
+  ACTIVE: '正在挖矿',
+  DISABLED: '未启用',
+  WARMING_UP: '正在准备',
+  SWITCHING: '角色切换中',
+  FAILED: '任务失败',
+  BLOCKED: '已阻断',
+  WAITING: '等待工作',
+  UNKNOWN: '暂未确认',
+}
+const history = { validated: '验证完成', validating: '后台验证中', unknown: '暂无观测' }
+const height = (n: number | null) => (n == null ? '—' : n.toLocaleString('en-US'))
+export const date = (ms: number) => new Date(ms).toLocaleString('zh-CN', { hour12: false })
+
+function summary(s: Snapshot): [string, string] {
+  const blocked = s.incident === 'DEEP_REORG_HALTED'
+  const notReady = (['balance_history', 'usdb_indexer'] as const).find(
+    (k) => s.components[k].consensus_ready === false
+  )
+  const descriptions: Record<NodeState, [string, string]> = {
+    unconfigured: [
+      '尚未配置节点',
+      '请先核对运维账号、网络和配置路径。确认是全新节点后，再在主机上执行 usdb-node setup。',
+    ],
+    activation_required: [
+      '等待版本切换',
+      '新工具与配置的镜像版本不同。请在主机运行 usdb-node upgrade-plan，核对升级和数据影响。',
+    ],
+    not_running: [
+      '节点尚未运行',
+      '未取得完整停机回执。请用 usdb-node top 核对 Bitcoin 和各组件的实际状态。',
+    ],
+    stopped: ['节点已停止', '已取得停机回执并核对进程。请在主机上确认开机自启策略。'],
+    starting: [
+      '正在启动节点',
+      '正在准备运行环境或等待依赖。使用 usdb-node status --watch 查看当前阶段，无需重复启动。',
+    ],
+    syncing: [
+      notReady ? names[notReady] + '仍在准备' : '节点正在同步',
+      notReady
+        ? '共识检查尚未通过，即使高度追平仍需等待。满足条件后控制器会继续启动。'
+        : '请等待上游同步完成。当前阶段有进展时无需重启。',
+    ],
+    awaiting_peers:
+      s.membership === 'SEED_REQUIRED'
+        ? ['需要配置同网 Seed', '核对网络和创世哈希，在主机运行 usdb-node peers status 检查引导节点。']
+        : ['正在等待其他节点', '请核对同网节点和 P2P 连通性。管理页面可以访问，尚未确认链已入网。'],
+    ready: [
+      s.mining?.state === 'ACTIVE' ? '节点可用，正在挖矿' : '节点已入网，可以使用',
+      s.bitcoin_history === 'validating'
+        ? 'Bitcoin 历史验证仍在后台进行，前台同步和核心检查已通过。'
+        : '节点工具已确认入网，余额历史和协议索引的共识检查已通过。',
+    ],
+    degraded: [
+      '部分服务异常',
+      '请在主机运行 usdb-node top 和 usdb-node status --details，核对异常服务及日志。',
+    ],
+    blocked: blocked
+      ? ['深度重组保护已触发', 'DEEP_REORG_HALTED · 请保留现场并核查恢复记录。重启无法解除此保护。']
+      : [
+          '节点需要人工检查',
+          '请保留现有配置与数据，优先检查未完成的升级和 usdb-node status --details，不要重新初始化。',
+        ],
+    unknown: [
+      '暂时无法确认就绪状态',
+      '观测不足或检查结论不一致。请检查主机上的监控、生命周期与入网状态。',
+    ],
+  }
+  return descriptions[s.state]
+}
+
+function Services({ s }: { s: Snapshot }) {
+  return (
+    <section className="panel">
+      <h2>
+        <Blocks />
+        同步进度
+      </h2>
+      {(Object.keys(names) as Service[]).map((k) => {
+        const c = s.components[k]
+        const indexed = k === 'usdb_indexer' || k === 'balance_history'
+        const detail = indexed
+          ? c.consensus_ready === true
+            ? '共识检查通过'
+            : c.consensus_ready === false
+            ? '等待共识就绪'
+            : '暂无共识观测'
+          : k === 'bitcoin'
+          ? '历史验证 · ' + history[s.bitcoin_history]
+          : members[s.membership]
+        return (
+          <div className="row" key={k}>
+            <b>{names[k]}</b>
+            <span>
+              {height(c.current)}
+              {c.target != null && ' / ' + height(c.target)}
+            </span>
+            <small>{detail}</small>
+            <span className={'status ' + c.state}>{phases[c.state]}</span>
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+function Details({ items }: { items: [string, string | number][] }) {
+  return (
+    <dl>
+      {items.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+export const tabs = { overview: '概览', services: '同步与网络', mining: '挖矿', maintenance: '维护' }
+export type Tab = keyof typeof tabs
+
+export function Overview({ s, tab, navigate }: { s: Snapshot; tab: Tab; navigate: (tab: Tab) => void }) {
+  const [title, detail] = summary(s)
+  const { network: n, components: c } = s
+  const active = s.mining?.state === 'ACTIVE'
+  const danger = s.state === 'blocked' || s.state === 'degraded'
+  const Icon = danger ? CircleAlert : s.state === 'ready' ? CheckCircle2 : Clock3
+  return (
+    <>
+      <div className="context">
+        <h1>{tabs[tab]}</h1>
+        <span>
+          {n.bundle} <i>·</i> Chain ID {n.chain_id}
+        </span>
+      </div>
+      {(tab === 'overview' || danger) && (
+        <section className={'hero ' + (danger ? 'alert' : '')}>
+          <div>
+            <div className={'status ' + s.state}>
+              <Icon size={17} />
+              {s.state === 'ready' ? members[s.membership] : '本机观测'}
+              <span> · {date(s.observed_at_ms)}</span>
+            </div>
+            <h2>{title}</h2>
+            <p>{detail}</p>
+            {tab === 'overview' && (
+              <button
+                className="primary"
+                onClick={() => navigate(danger ? 'maintenance' : active ? 'mining' : 'services')}
+              >
+                {danger ? '查看诊断信息' : active ? '查看挖矿状态' : '查看同步与网络'}
+                <ArrowRight size={17} />
+              </button>
+            )}
+          </div>
+          <img className="art" src="/node.svg" alt="" />
+        </section>
+      )}
+      {tab === 'overview' && (
+        <section className="metrics">
+          <article>
+            <Blocks />
+            USDB 区块高度<strong>{height(c.usdb_chain.current)}</strong>
+          </article>
+          <article>
+            <Activity />
+            Bitcoin 高度<strong>{height(c.bitcoin.current)}</strong>
+          </article>
+          <article>
+            <Network />
+            入网状态<strong>{members[s.membership]}</strong>
+          </article>
+        </section>
+      )}
+      {(tab === 'overview' || tab === 'services') && <Services s={s} />}
+      {tab === 'services' && (
+        <section className="panel">
+          <h2>
+            <Network />
+            网络身份
+          </h2>
+          <Details
+            items={[
+              ['网络包', n.bundle],
+              ['Chain ID', n.chain_id],
+              ['Network ID', n.network_id],
+              ['Bitcoin 来源', n.bitcoin_network],
+              ['创世哈希', n.genesis_hash],
+              ['规则注册表', n.activation_registry_id],
+            ]}
+          />
+        </section>
+      )}
+      {tab === 'mining' && (
+        <section className="panel">
+          <h2>
+            <Cpu />
+            挖矿状态
+          </h2>
+          {s.mining ? (
+            <Details
+              items={[
+                ['当前工作', work[s.mining.state]],
+                [
+                  '可用工作',
+                  s.mining.work_available === null
+                    ? '未知'
+                    : s.mining.work_available
+                    ? '已核对'
+                    : '等待中',
+                ],
+              ]}
+            />
+          ) : (
+            <p>未开启挖矿状态读取权限。需要节点管理员在采集器和管理服务两端启用此选项。</p>
+          )}
+          <p>当前版本不展示收益和矿工地址。全网链头不能用来判断本机是否出块。</p>
+        </section>
+      )}
+      {tab === 'maintenance' && (
+        <section className="panel">
+          <h2>
+            <ShieldCheck />
+            只读诊断
+          </h2>
+          <Details
+            items={[
+              ['管理实例', s.node_id],
+              ['节点工具包', s.kit_release],
+              ['运行状态', s.state],
+              [
+                '持久事故',
+                s.incident === 'clear'
+                  ? '本次检查未发现'
+                  : s.incident === 'unknown'
+                  ? '未知'
+                  : s.incident,
+              ],
+              ['最早观测', date(s.observed_at_ms)],
+              ['最近读取', date(s.served_at_ms)],
+              ['快照协议', s.schema_version],
+            ]}
+          />
+          <p>
+            工具包版本不代表实际运行的镜像版本。请在主机运行 <code>usdb-node status --details</code>{' '}
+            核对。关闭本页不会改变节点状态。
+          </p>
+        </section>
+      )}
+    </>
+  )
+}

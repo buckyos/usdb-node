@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Collect read-only node-kit evidence outside the HTTP service (Linux, stdlib)."""
+
+import argparse
+import contextlib
+import errno
+import fcntl
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import selectors
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+from projection import MAX_AGE_MS, ObservationError, binding, project, require
+
+MAX_FILE = 256 * 1024
+MAX_CLI = 2 * 1024 * 1024
+SCRIPT = Path("docker/scripts/tools/usdb_node.py")
+
+
+def now_ms():
+    return time.time_ns() // 1_000_000
+
+
+def parse(data):
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs))
+        return obj
+
+    def invalid(_):
+        raise ObservationError("INVALID_OBSERVATION")
+
+    obj = json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid)
+    require(isinstance(obj, dict))
+    return obj
+
+
+def read_file(path, *, private=False):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ObservationError("UNSAFE_SOURCE") from None
+        raise
+    with os.fdopen(fd, "rb") as stream:
+        meta = os.fstat(fd)
+        require(stat.S_ISREG(meta.st_mode) and meta.st_size <= MAX_FILE, "UNSAFE_SOURCE")
+        if private:
+            require(meta.st_uid == os.geteuid() and not meta.st_mode & 0o077, "UNSAFE_SOURCE")
+        data = stream.read(MAX_FILE + 1)
+        require(len(data) <= MAX_FILE, "UNSAFE_SOURCE")
+        return data
+
+
+def atomic_json(path, value, mode):
+    data = json.dumps(value, allow_nan=False, separators=(",", ":")).encode() + b"\n"
+    require(len(data) <= MAX_FILE)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".pending-")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        os.replace(name, path)
+        directory = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def node_identity(path, network, env):
+    """An installation stays bound to its first network and operator configuration."""
+    expected = dict(network=network, config_id=hashlib.sha256(os.fsencode(env)).hexdigest())
+    try:
+        identity = parse(read_file(path, private=True))
+    except FileNotFoundError:
+        return dict(expected, node_id="node_" + secrets.token_hex(16)), True
+    require(all(identity.get(k) == v for k, v in expected.items()), "BINDING_MISMATCH")
+    require(re.fullmatch("node_[0-9a-f]{32}", identity["node_id"]), "BINDING_MISMATCH")
+    return identity, False
+
+
+def read_manifest(kit):
+    path = kit / "release/usdb-release-manifest.json"
+    data = read_file(path)
+    digest = hashlib.sha256(data).hexdigest()
+    require(read_file(path.with_suffix(".json.sha256")) == f"{digest}  {path.name}\n".encode(),
+            "BINDING_MISMATCH")
+    return parse(data)
+
+
+def query(script, env, flag, timeout):
+    """Only two fixed status commands are allowed. Bound time, bytes and descendants."""
+    require(flag in ("--json", "--progress-json"))
+    argv = [sys.executable, "-B", str(script), "--node-env", str(env), "status", flag]
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
+        data = bytearray()
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    require(remaining > 0 and selector.select(remaining), "PROBE_TIMEOUT")
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    require(len(data) <= MAX_CLI)
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise ObservationError("PROBE_TIMEOUT") from None
+        finally:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+    # Both status commands return 1 during normal synchronization.
+    require(code in (0, 1) and data, "PROBE_FAILED")
+    report = parse(data)
+    require((code == 0) == (report.get("overall_state") == "READY"))
+    return report
+
+
+def get_progress(opts, script, env):
+    if opts.progress != "cli":
+        directory = env.parent / "console"
+        require(not directory.is_symlink(), "UNSAFE_SOURCE")
+        try:
+            value = parse(read_file(directory / "node-progress.json", private=True))
+            require(value.get("schema_version") == "usdb-console-monitor:v1", "UNSUPPORTED_VERSION")
+            if value.get("observation_available") is True:
+                age = now_ms() - value["observed_at_ms"]
+                if age <= MAX_AGE_MS or opts.progress == "monitor":
+                    return value
+        except FileNotFoundError:
+            pass
+        require(opts.progress != "monitor", "OBSERVATION_UNAVAILABLE")
+    return query(script, env, "--progress-json", opts.timeout)
+
+
+def generation(env):
+    """Catch replacement of configuration and pending upgrades during collection."""
+    result = []
+    for path in (env, env.parent / ".usdb-upgrade-pending.json"):
+        try:
+            meta = path.lstat()
+            require(stat.S_ISREG(meta.st_mode), "UNSAFE_SOURCE")
+            result.append((meta.st_dev, meta.st_ino, meta.st_ctime_ns))
+        except FileNotFoundError:
+            result.append(None)
+    return result
+
+
+def collect(opts):
+    script = opts.cli.resolve(strict=True)
+    kit = script.parents[len(SCRIPT.parts) - 1]
+    require(script == kit / SCRIPT, "UNSAFE_SOURCE")
+    manifest = read_manifest(kit)
+    network = binding(manifest)
+    env = opts.node_env or Path.home() / ".config/usdb" / network["bundle"] / "node.env"
+    env = env.parent.resolve() / env.name
+    path = opts.output_dir / ".identity"
+    identity, first = node_identity(path, network, env)
+    before = generation(env)
+    pending = before[1] is not None
+    status = query(script, env, "--json", opts.timeout)
+    overall = status["overall_state"]
+    progress = None
+    if not pending and overall in ("STARTING", "READY", "AWAITING_PEERS", "DEGRADED"):
+        progress = get_progress(opts, script, env)
+    require(generation(env) == before and opts.cli.resolve(strict=True) == script, "GENERATION_CHANGED")
+    require((before[0] is None) == (overall == "UNCONFIGURED") or overall == "BLOCKED",
+            "GENERATION_CHANGED")
+    value = project(manifest, status, progress, node_id=identity["node_id"], now=now_ms(),
+                    mining=opts.mining, pending=pending)
+    if first:
+        atomic_json(path, identity, 0o600)
+    return value
+
+
+def sample(opts):
+    """Invalidate an older green snapshot on any failed observation."""
+    try:
+        value = collect(opts)
+    except (ObservationError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError,
+            OverflowError, RecursionError, subprocess.SubprocessError) as exc:
+        code = str(exc) if isinstance(exc, ObservationError) else "INVALID_OBSERVATION"
+        if isinstance(exc, FileNotFoundError):
+            code = "KIT_UNAVAILABLE"
+        logging.warning("Collection failed: %s (%s)", code, type(exc).__name__)
+        value = dict(error=code, attempted_at_ms=now_ms())
+    atomic_json(opts.output_dir / "current.json", value, 0o640)
+    return value.get("state")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, default=Path.home() / ".local/bin/usdb-node",
+                        help="installed symlink or immutable kit docker/scripts/tools/usdb_node.py")
+    parser.add_argument("--node-env", type=Path, help="explicit operator-owned node.env")
+    parser.add_argument("--output-dir", type=Path, default=Path("observations"))
+    parser.add_argument("--progress", choices=("auto", "monitor", "cli"), default="auto",
+                        help="progress source only; lifecycle always uses status --json")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds per status query (1-50)")
+    parser.add_argument("--interval", type=int, default=30, help="seconds between samples (10-90)")
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--mining", action="store_true", help="export optional work state")
+    opts = parser.parse_args()
+    if not 1 <= opts.timeout <= 50 or not 10 <= opts.interval <= 90:
+        parser.error("timeout or interval is outside its allowed range")
+    opts.output_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
+    meta = opts.output_dir.lstat()
+    require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.geteuid()
+            and not meta.st_mode & 0o027, "UNSAFE_OUTPUT")
+    # Lock the directory inode so a second writer cannot replace the lock file.
+    directory = os.open(opts.output_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        failures = 0
+        previous = None
+        while True:
+            state = sample(opts)
+            if state != previous:
+                logging.info("Observation state: %s", state or "unavailable")
+                previous = state
+            if opts.once:
+                return 0 if state else 1
+            failures = 0 if state else min(failures + 1, 3)
+            time.sleep(min(90, opts.interval * 2**failures))
+    finally:
+        os.close(directory)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    try:
+        sys.exit(main())
+    except (OSError, ObservationError) as error:
+        logging.error("Cannot publish observation: %s", type(error).__name__)
+        sys.exit(1)

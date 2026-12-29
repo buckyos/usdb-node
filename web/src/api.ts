@@ -1,0 +1,115 @@
+export type Service = 'bitcoin' | 'balance_history' | 'usdb_indexer' | 'usdb_chain'
+export type Phase = 'ready' | 'waiting' | 'syncing' | 'starting' | 'stopped' | 'failed' | 'unknown'
+export type NodeState =
+  | 'unconfigured'
+  | 'activation_required'
+  | 'not_running'
+  | 'stopped'
+  | 'starting'
+  | 'syncing'
+  | 'awaiting_peers'
+  | 'ready'
+  | 'degraded'
+  | 'blocked'
+  | 'unknown'
+export type Member =
+  | 'FIRST_NODE'
+  | 'CONNECTED'
+  | 'SEED_REQUIRED'
+  | 'WAITING_FOR_PEERS'
+  | 'SYNCING'
+  | 'UNKNOWN'
+export type Mining =
+  | 'ACTIVE'
+  | 'DISABLED'
+  | 'WARMING_UP'
+  | 'SWITCHING'
+  | 'FAILED'
+  | 'BLOCKED'
+  | 'WAITING'
+  | 'UNKNOWN'
+
+export interface Snapshot {
+  node_id: string
+  schema_version: string
+  kit_release: string
+  observed_at_ms: number
+  served_at_ms: number
+  scopes: string[]
+  state: NodeState
+  membership: Member
+  incident: 'clear' | 'DEEP_REORG_HALTED' | 'unknown'
+  bitcoin_history: 'validated' | 'validating' | 'unknown'
+  components: Record<
+    Service,
+    { state: Phase; current: number | null; target: number | null; consensus_ready: boolean | null }
+  >
+  mining?: { state: Mining; work_available: boolean | null }
+  network: {
+    bundle: string
+    chain_id: number
+    network_id: number
+    bitcoin_network: string
+    genesis_hash: string
+    activation_registry_id: string
+  }
+}
+
+export class RequestError extends Error {
+  constructor(public code: string, public id?: string) {
+    super(code)
+  }
+}
+
+const key = 'usdbnode.proof'
+export const hasProof = () => !!sessionStorage.getItem(key)
+export const forget = () => sessionStorage.removeItem(key)
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers()
+  if (init.body) headers.set('Content-Type', 'application/json')
+  const proof = sessionStorage.getItem(key)
+  if (proof) headers.set('X-USDBNode-Proof', proof)
+  const response = await fetch('/api/v1/' + path, {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error',
+    signal: AbortSignal.timeout(6000),
+    ...init,
+    headers,
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}))
+    throw new RequestError(error.code || 'HTTP_ERROR', error.request_id)
+  }
+  return response.status === 204 ? (undefined as T) : await response.json()
+}
+
+export async function login(ticket: string) {
+  const result = await request<{ proof: string }>('login', {
+    method: 'POST',
+    body: JSON.stringify({ ticket }),
+  })
+  sessionStorage.setItem(key, result.proof)
+}
+
+export async function logout() {
+  try {
+    await request('logout', { method: 'POST' })
+  } finally {
+    forget()
+  }
+}
+
+export async function observe(signal: AbortSignal) {
+  const response = await request<Snapshot>('connections/local/snapshot', {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+  })
+  if (response.schema_version !== 'usdbnode.snapshot.v1') throw new RequestError('UNSUPPORTED_VERSION')
+  if (
+    response.served_at_ms < response.observed_at_ms ||
+    response.served_at_ms - response.observed_at_ms > 120_000
+  )
+    throw new RequestError('OBSERVATION_STALE')
+  return response
+}

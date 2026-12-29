@@ -1,0 +1,256 @@
+"""Status and progress are separate protocols. Exercise their cross-product."""
+
+from pathlib import Path
+import json
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from common.evidence import (ROOT, PRIVATE, RELEASE, NODE, OBSERVED, MANIFEST, iso, evidence,
+                             fixture_kit, monitor)
+
+sys.path.insert(0, str(ROOT / "collector"))
+import collect
+from projection import binding, ObservationError, project
+
+
+class ProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.status, self.progress = evidence()
+        self.probes = self.progress["observations"]["services"]
+
+    def output(self, **kwargs):
+        return project(MANIFEST, self.status, self.progress, node_id=NODE, now=OBSERVED + 8000, **kwargs)
+
+    def expected(self, name, **kwargs):
+        parsed = self.output(**kwargs)
+        self.assertEqual(parsed, json.loads((ROOT / "contracts/examples" / f"{name}.json").read_text()))
+        self.assertNotIn(PRIVATE, json.dumps(parsed))
+
+    def test_ready_and_mining(self):
+        self.expected("ready")
+        self.progress = monitor(self.progress)
+        self.status["checks"]["mining"] = dict(state="ACTIVE", applied=True, work_available=True,
+                                               mining=True, observed_at=iso(OBSERVED), runtime=PRIVATE)
+        self.expected("ready")
+        self.status["checks"]["network_membership"]["reason"] = "FIRST_NODE"
+        self.expected("mining", mining=True)
+        self.status["checks"]["mining"]["work_available"] = False
+        self.assertEqual(self.output(mining=True)["mining"]["state"], "UNKNOWN")
+
+    def test_seed_and_sync_reasons(self):
+        self.status["overall_state"] = "AWAITING_PEERS"
+        member = self.status["checks"]["network_membership"]
+        member.update(state="WAITING", reason="SEED_REQUIRED")
+        self.progress["overall_state"] = "WAITING"
+        self.progress["components"][-1]["state"] = "WAITING"
+        self.expected("waiting")
+        member["reason"] = "WAITING_FOR_PEERS"
+        self.assertEqual(self.output()["state"], "awaiting_peers")
+        member["reason"] = "SYNCING"
+        self.assertEqual(self.output()["state"], "syncing")
+        del member["reason"]
+        self.assertEqual(self.output()["state"], "unknown")
+
+    def test_optional_mining_evidence_and_container_identity(self):
+        self.probes["usdb_chain"]["runtime"]["container_id"] = "a" * 12
+        self.status["checks"]["mining"] = dict(
+            state="ACTIVE", applied=True, mining=True, work_available=True,
+            runtime={"id": "a" * 64}, observed_at=iso(OBSERVED - 130000))
+        result = self.output(mining=True)
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(result["mining"], {"state": "UNKNOWN", "work_available": None})
+        self.status["checks"]["mining"]["runtime"]["id"] = "b" * 64
+        with self.assertRaisesRegex(ObservationError, "GENERATION_CHANGED"):
+            self.output()
+
+    def test_height_is_not_readiness(self):
+        self.probes["usdb_indexer"]["readiness"]["consensus_ready"] = False
+        self.assertEqual(self.output()["state"], "unknown")
+        self.status["overall_state"] = "STARTING"
+        self.status["checks"].pop("network_membership")
+        self.progress["overall_state"] = "SYNCING"
+        self.progress["components"][2]["state"] = "SYNCING"
+        self.progress["components"][3].update(state="WAITING", current=None)
+        self.expected("syncing")
+        self.progress["components"][1].update(state="IMPORTING", unit="utxos", current=123456)
+        self.assertIsNone(self.output()["components"]["balance_history"]["current"])
+
+    def test_ready_requires_consistent_service_evidence(self):
+        for source, key, bad in (
+            (self.status["checks"]["runtime"], "state", "starting"),
+            (self.status["checks"]["network_membership"], "state", "WAITING"),
+            (self.probes["bitcoin"], "rpc_available", False),
+            (self.probes["usdb_chain"]["head"], "number", 100),
+            (self.probes["usdb_chain"]["head"], "hash", "invalid"),
+            (self.probes["balance_history"]["runtime"], "state", "restarting"),
+        ):
+            with self.subTest(key=key, value=bad):
+                previous = source[key]
+                source[key] = bad
+                self.assertEqual(self.output()["state"], "unknown")
+                source[key] = previous
+
+    def test_persistent_incident_and_missing_evidence(self):
+        self.status["observations"]["incidents"]["status"] = "unavailable"
+        self.assertEqual(self.output()["state"], "unknown")
+        self.status["observations"]["incidents"]["events"] = [{"code": "DEEP_REORG_HALTED"}]
+        self.assertEqual(self.output()["state"], "blocked")
+        self.status["checks"].clear()
+        self.progress = None
+        self.expected("blocked")
+
+    def test_shutdown_requires_receipt_and_inventory(self):
+        self.status["overall_state"] = "READY_TO_START"
+        self.status["checks"] = {"runtime": {"state": "stopped"}}
+        self.progress = None
+        self.assertEqual(self.output()["state"], "not_running")
+        receipt = dict(schema_version="usdbnode.stop.v1", node_id=NODE, network=binding(MANIFEST),
+                       release_id=RELEASE, completed=True, keep_bitcoin=False, finished_at_ms=OBSERVED)
+        services = ("controller", "btc-node", "balance-history", "usdb-indexer", "usdb-chain",
+                    "usdb-control-plane", "ord-server")
+        inventory = dict(schema_version="usdb-node-top:v1", network_bundle_id="usdb-testnet-v1",
+                         release_id=RELEASE, observation="available", observed_at=iso(OBSERVED),
+                         services=[dict(service=name, state="NOT_CREATED") for name in services])
+        self.expected("stopped", stop_receipt=receipt, inventory=inventory)
+        inventory["services"][1]["state"] = "RUNNING"
+        self.assertEqual(self.output(stop_receipt=receipt, inventory=inventory)["state"], "not_running")
+
+    def test_old_nested_readiness_and_future_data(self):
+        readiness = self.probes["usdb_indexer"]["readiness"]
+        readiness["observed_at"] = iso(OBSERVED - 112000)
+        self.assertEqual(self.output()["observed_at_ms"], OBSERVED - 112000)
+        readiness["observed_at"] = iso(OBSERVED - 112001)
+        with self.assertRaisesRegex(ObservationError, "STALE"):
+            self.output()
+        readiness["observed_at"] = iso(OBSERVED + 8001)
+        with self.assertRaisesRegex(ObservationError, "INVALID_TIMESTAMP"):
+            self.output()
+
+    def test_generation_identity_and_version(self):
+        self.status["observations"]["services"]["bitcoin"] = {"runtime":{"container_id":"original"}}
+        self.probes["bitcoin"]["runtime"]["container_id"] = "other"
+        with self.assertRaisesRegex(ObservationError, "GENERATION"):
+            self.output()
+        self.progress["network"] = dict(self.progress["network"], genesis_hash="0x"+"a"*64)
+        with self.assertRaisesRegex(ObservationError, "BINDING"):
+            self.output()
+        self.status["schema_version"] = "usdb-node-status:v99"
+        with self.assertRaisesRegex(ObservationError, "UNSUPPORTED"):
+            self.output()
+
+    def test_missing_services_and_duplicate_entries(self):
+        item = self.progress["components"].pop()
+        self.assertEqual(self.output()["state"], "unknown")
+        self.progress["components"].extend([item, item])
+        with self.assertRaises(ObservationError):
+            self.output()
+
+    def test_duplicate_keys(self):
+        with self.assertRaises(ObservationError):
+            collect.parse(b'{"a":{"a":1,"a":2}}')
+
+
+class CollectorTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.now = collect.now_ms()
+        self.cli, self.env = fixture_kit(self.root, self.now)
+        self.opts = SimpleNamespace(cli=self.cli, node_env=self.env, output_dir=self.root, timeout=2,
+                                    mining=False, progress="auto")
+        self.out = self.root / "current.json"
+
+    def test_prefers_existing_monitor_and_rejects_symbolic_links(self):
+        directory = self.root / "console"
+        directory.mkdir()
+        path = directory / "node-progress.json"
+        _, progress = evidence(self.now)
+        collect.atomic_json(path, monitor(progress, self.now), 0o600)
+        self.assertEqual(collect.sample(self.opts), "ready")
+        self.assertEqual((self.root/"kit/calls").read_text(), "--json\n")
+        self.assertNotIn(PRIVATE, self.out.read_text())
+        node = json.loads(self.out.read_text())["node_id"]
+        path.unlink()
+        self.assertEqual(collect.sample(self.opts), "ready")
+        self.assertEqual(json.loads(self.out.read_text())["node_id"], node)
+        self.assertTrue((self.root/"kit/calls").read_text().endswith("--progress-json\n"))
+        path.symlink_to(self.env)
+        with self.assertLogs(level="WARNING") as errors:
+            self.assertIsNone(collect.sample(self.opts))
+        self.assertNotIn(PRIVATE, str(errors.output))
+        self.assertEqual(json.loads(self.out.read_text())["error"], "UNSAFE_SOURCE")
+        self.assertNotIn("state", json.loads(self.out.read_text()))
+        self.assertEqual(self.env.read_text(), PRIVATE)
+
+    def test_stale_or_unavailable_monitor_only_falls_back_in_auto_mode(self):
+        path = self.root / "console/node-progress.json"
+        path.parent.mkdir()
+        calls = self.root / "kit/calls"
+        old = self.now - 121000
+        for value, reason in (
+            (monitor(evidence(old)[1], old), "OBSERVATION_STALE"),
+            (dict(schema_version="usdb-console-monitor:v1", observation_available=False),
+             "OBSERVATION_UNAVAILABLE"),
+        ):
+            with self.subTest(reason=reason):
+                collect.atomic_json(path, value, 0o600)
+                calls.write_text("")
+                self.opts.progress = "monitor"
+                with self.assertRaisesRegex(ObservationError, reason):
+                    collect.collect(self.opts)
+                self.assertEqual(calls.read_text(), "--json\n")
+                self.opts.progress = "auto"
+                self.assertEqual(collect.sample(self.opts), "ready")
+                self.assertEqual(calls.read_text(), "--json\n--json\n--progress-json\n")
+
+    def test_another_network_in_fresh_monitor_is_not_ignored(self):
+        path = self.root / "console/node-progress.json"
+        path.parent.mkdir()
+        value = monitor(evidence(self.now)[1], self.now)
+        value["network"]["chain_id"] += 1
+        collect.atomic_json(path, value, 0o600)
+        with self.assertRaisesRegex(ObservationError, "BINDING_MISMATCH"):
+            collect.collect(self.opts)
+        self.assertEqual((self.root / "kit/calls").read_text(), "--json\n")
+
+    def test_rejected_sample_does_not_pin_first_identity(self):
+        status, _ = evidence(self.now)
+        status["network"]["chain_id"] += 1
+        (self.root / "kit/--json").write_text(json.dumps(status))
+        with self.assertRaisesRegex(ObservationError, "BINDING_MISMATCH"):
+            collect.collect(self.opts)
+        self.assertFalse((self.root / ".identity").exists())
+
+    def test_not_ready_exit_is_an_observation(self):
+        status, _ = evidence(self.now)
+        status.update(overall_state="READY_TO_START", checks={"runtime": {"state": "stopped"}})
+        (self.root / "kit/--json").write_text(json.dumps(status))
+        with self.cli.open("a") as script:
+            script.write("sys.exit(1)\n")
+        self.assertEqual(collect.sample(self.opts), "not_running")
+        self.assertEqual((self.root / "kit/calls").read_text(), "--json\n")
+
+    def test_pending_upgrade_and_rebinding(self):
+        (self.root / ".usdb-upgrade-pending.json").touch()
+        self.assertEqual(collect.sample(self.opts), "blocked")
+        self.opts.node_env = self.root / "other.env"
+        self.opts.node_env.touch()
+        with self.assertRaisesRegex(ObservationError, "BINDING"):
+            collect.collect(self.opts)
+
+    def test_timeout_is_bounded(self):
+        self.cli.write_text("import time\ntime.sleep(30)")
+        with self.assertRaisesRegex(ObservationError, "PROBE_TIMEOUT"):
+            collect.query(self.cli, self.env, "--json", .1)
+
+    def test_bad_manifest_and_untrusted_stdout(self):
+        manifest = self.root / "kit/release/usdb-release-manifest.json"
+        manifest.write_text("{}")
+        with self.assertRaisesRegex(ObservationError, "BINDING"):
+            collect.collect(self.opts)
+        self.cli.write_text("print('not-json')")
+        with self.assertRaises(ValueError):
+            collect.query(self.cli, self.env, "--json", 2)

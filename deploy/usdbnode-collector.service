@@ -1,0 +1,22 @@
+[Unit]
+Description=USDBNode read-only node kit collector
+After=local-fs.target
+
+[Service]
+Type=simple
+# Replace usdb with the account that owns the installed node kit.
+User=usdb
+Group=usdbnode
+UMask=0027
+StateDirectory=usdbnode-observations
+StateDirectoryMode=0750
+ExecStart=/usr/bin/python3 -B /opt/usdbnode/collector/collect.py --output-dir /var/lib/usdbnode-observations
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
