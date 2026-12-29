@@ -179,6 +179,16 @@ class LocalTests(unittest.TestCase):
                     page.get_by_role("button", name=title, exact=True).click()
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             self.assertEqual(self.calls.read_text().splitlines(), ["--json", "--progress-json"])
+            sample = json.loads(self.file.read_text())
+            sample.update(state="blocked", incident="DATA_READ_ONLY")
+            sample["components"]["usdb_chain"]["state"] = "failed"
+            self.file.write_text(json.dumps(sample))
+            page.get_by_role("button", name="刷新").click()
+            page.get_by_text("节点数据盘已只读").wait_for()
+            page.get_by_role("button", name="查看诊断信息").click()
+            page.get_by_text("DATA_READ_ONLY", exact=True).wait_for()
+            self.assertNotIn("正在挖矿", page.inner_text("body"))
+            page.get_by_role("button", name="概览", exact=True).click()
             # Expire in this tab before its next 15s refresh, even if the collector stops.
             sample = json.loads(self.file.read_text())
             now = int(time.time() * 1000)

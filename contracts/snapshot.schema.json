@@ -123,6 +123,7 @@
       "enum": [
         "clear",
         "DEEP_REORG_HALTED",
+        "DATA_READ_ONLY",
         "unknown"
       ]
     },
@@ -214,7 +215,7 @@
       "if": {
         "properties": {
           "incident": {
-            "const": "DEEP_REORG_HALTED"
+            "enum": ["DEEP_REORG_HALTED", "DATA_READ_ONLY"]
           }
         }
       },
@@ -222,6 +223,12 @@
         "properties": {
           "state": {
             "const": "blocked"
+          },
+          "mining": {
+            "properties": {
+              "state": { "const": "UNKNOWN" },
+              "work_available": { "type": "null" }
+            }
           }
         }
       }

@@ -50,6 +50,7 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 | `status --json` / `usdb-node-status:v3` | 生命周期、实际入网结果、运行检查和挖矿状态 | 非零退出码也可能是正常同步。只解析版本匹配且完整的结构化输出 |
 | `usdb-console-monitor:v1`，必要时受控采集 `status --progress-json` / `usdb-node-progress:v5` | 组件高度、阶段、后台验证。保留原始采样时间 | progress 的 overall_state 与生命周期使用不同枚举。未观察到运行不表示已经安全停机 |
 | `usdb-node-observation:v1` | readiness、持久事故、采样质量和链头 | 进度相等、RPC 可用和共识就绪相互独立。事故不可读不能解释为已解除 |
+| Linux 数据目录的文件系统状态 | 当工具报告数据配置有效时，由采集器检查四个核心组件所在文件系统的只读标志 | 容器健康检查成功和链 RPC 能读到高度都不能证明数据仍能写入。只读判定不解释硬件故障原因 |
 | 受信任的 node kit 清单与网络包 | 工具版本和网络元组。与当前配置、运行时可获得的身份和已配对元组交叉检查 | 工具安装版本不能代表正在运行的镜像。网络一致不能替代升级兼容检查 |
 | 本机停机回执、controller 与 `top --json` | 确认显式停机后核心和已启用的可选工作负载确实停止 | 无回执只能说明尚未运行。保留 Bitcoin 单独报告，不能用全停样例 |
 
@@ -57,7 +58,7 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 
 1. 校验身份、有效授权、网络及协议版本。与登记的网络元组存在冲突则停止读取，不将其它网络的观测合并。缺少可信的网络绑定时禁止远程配对。
 2. 按目标网络和同一运行代次合并数据。生命周期、事故、组件探测分别检查观察时间。过期的可选组件字段置空或 unknown，过期的必要观测拒绝服务。以最老的有效参与样本为 `observed_at_ms`，`served_at_ms` 为节点实际回答时间。两者为 UTC Unix 毫秒，要求差值在 0 到 120000 之间。接收端另验本地时差和请求时长。时间异常或传输超时拒用，禁止重新盖时间戳延长有效期。
-3. 先处理持久事故。明确 `DEEP_REORG_HALTED` 必须 blocked。事故检测未知时不能 ready。生命周期 `BLOCKED`、未完成恢复、`SNAPSHOT_INCOMPLETE` → blocked，`DEGRADED` → degraded，明确未知 → unknown。保留可用的脱敏证据，禁止自动解除事故。
+3. 先处理持久事故。明确 `DEEP_REORG_HALTED` 必须 blocked。核心数据文件系统只读时，将受影响的组件标为 failed，保留高度，整体 blocked。若无优先级更高的深度重组事故，使用 `incident=DATA_READ_ONLY`。两种阻断均禁止认证正在挖矿。事故检测未知时不能 ready。生命周期 `BLOCKED`、未完成恢复、`SNAPSHOT_INCOMPLETE` → blocked，`DEGRADED` → degraded，明确未知 → unknown。保留可用的脱敏证据，禁止自动解除事故。
 4. `UNCONFIGURED` → unconfigured，`ACTIVATION_REQUIRED` → activation_required，`READY_TO_START` → not_running，只有全停回执与新鲜清单一致才返回 stopped。保留 Bitcoin 时使用 not_running，组件行展示 Bitcoin 实况。`PREPARATION_REQUIRED` 与 `STARTING` 按当前证据显示 starting 或 syncing。
 5. `AWAITING_PEERS` 根据 membership 原因区分 SEED_REQUIRED、WAITING_FOR_PEERS 和 SYNCING。前两者用 awaiting_peers，第三种用 syncing，无法确认原因用 unknown。已确认的 FIRST_NODE 即使零连接也可正常入网，不能用 peer 数量覆盖工具判断。
 6. 仅当生命周期 READY、事故检查正常、入网为 CONNECTED 或 FIRST_NODE、四个组件均就绪且 BH 与 Indexer 的 consensus_ready 都为 true 时投影 ready。证据矛盾时回到 unknown 或有明确证据的同步状态。Bitcoin 的历史验证和 Ord 进度独立判断。

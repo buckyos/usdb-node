@@ -79,6 +79,11 @@ class TestSnapshot(unittest.TestCase):
 
     def test_incident_requires_blocked(self):
         self.assertFalse(self.validator.is_valid({**example("blocked"), "state": "unknown"}))
+        read_only = {**example("blocked"), "incident": "DATA_READ_ONLY"}
+        self.validator.validate(read_only)
+        self.assertFalse(self.validator.is_valid({**read_only, "state": "degraded"}))
+        self.assertFalse(self.validator.is_valid({**example("mining"), "state": "blocked",
+                                                  "incident": "DATA_READ_ONLY"}))
 
     def test_stopped_requires_all_services_stopped(self):
         obj = example("stopped")

@@ -49,6 +49,12 @@ const height = (n: number | null) => (n == null ? '—' : n.toLocaleString('en-U
 export const date = (ms: number) => new Date(ms).toLocaleString('zh-CN', { hour12: false })
 
 function summary(s: Snapshot): [string, string] {
+  if (s.incident === 'DATA_READ_ONLY') {
+    return [
+      '节点数据盘已只读',
+      '节点无法正常写入。显示的高度可能已停滞。请保留现场，先检查主机存储和内核日志，暂缓升级或重启。',
+    ]
+  }
   const blocked = s.incident === 'DEEP_REORG_HALTED'
   const notReady = (['balance_history', 'usdb_indexer'] as const).find(
     (k) => s.components[k].consensus_ready === false
@@ -266,7 +272,7 @@ export function Overview({ s, tab, navigate }: { s: Snapshot; tab: Tab; navigate
               ['节点工具包', s.kit_release],
               ['运行状态', s.state],
               [
-                '持久事故',
+                '阻断事件',
                 s.incident === 'clear'
                   ? '本次检查未发现'
                   : s.incident === 'unknown'
@@ -278,6 +284,9 @@ export function Overview({ s, tab, navigate }: { s: Snapshot; tab: Tab; navigate
               ['快照协议', s.schema_version],
             ]}
           />
+          {s.incident === 'DATA_READ_ONLY' && (
+            <p>数据目录所在的文件系统为只读。请在主机上核对挂载状态、磁盘健康和首次 I/O 错误时间。</p>
+          )}
           <p>
             工具包版本不代表实际运行的镜像版本。请在主机运行 <code>usdb-node status --details</code>{' '}
             核对。关闭本页不会改变节点状态。

@@ -38,7 +38,7 @@ export interface Snapshot {
   scopes: string[]
   state: NodeState
   membership: Member
-  incident: 'clear' | 'DEEP_REORG_HALTED' | 'unknown'
+  incident: 'clear' | 'DEEP_REORG_HALTED' | 'DATA_READ_ONLY' | 'unknown'
   bitcoin_history: 'validated' | 'validating' | 'unknown'
   components: Record<
     Service,

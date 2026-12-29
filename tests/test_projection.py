@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from common.evidence import (ROOT, PRIVATE, RELEASE, NODE, OBSERVED, MANIFEST, iso, evidence,
                              fixture_kit, monitor)
@@ -101,6 +102,18 @@ class ProjectionTests(unittest.TestCase):
         self.progress = None
         self.expected("blocked")
 
+    def test_readonly_datasets_override_rpc_and_mining(self):
+        self.status["checks"]["mining"] = dict(state="ACTIVE", applied=True, work_available=True,
+                                               mining=True, observed_at=iso(OBSERVED))
+        sample = self.output(readonly={"usdb_chain"}, mining=True)
+        self.assertEqual((sample["state"], sample["incident"]), ("blocked", "DATA_READ_ONLY"))
+        self.assertEqual(sample["mining"], {"state": "UNKNOWN", "work_available": None})
+        self.assertEqual(sample["components"]["usdb_chain"]["current"], 154516)
+        self.assertEqual(sample["components"]["usdb_chain"]["state"], "failed")
+        self.assertEqual(sample["components"]["bitcoin"]["state"], "ready")
+        self.status["observations"]["incidents"]["events"] = [{"code": "DEEP_REORG_HALTED"}]
+        self.assertEqual(self.output(readonly={"bitcoin"})["incident"], "DEEP_REORG_HALTED")
+
     def test_shutdown_requires_receipt_and_inventory(self):
         self.status["overall_state"] = "READY_TO_START"
         self.status["checks"] = {"runtime": {"state": "stopped"}}
@@ -162,6 +175,33 @@ class CollectorTests(unittest.TestCase):
         self.opts = SimpleNamespace(cli=self.cli, node_env=self.env, output_dir=self.root, timeout=2,
                                     mining=False, progress="auto")
         self.out = self.root / "current.json"
+
+    def test_superblock_flags_distinguish_systemd_sandbox(self):
+        mounts = [
+            b"41 1 8:1 / /data rw,noatime shared:1 - ext4 /dev/sda1 rw,emergency_ro",
+            b"42 1 8:2 / /other rw - ext4 /dev/sdb1 ro,noatime",
+            b"43 1 8:3 / /sandbox ro - ext4 /dev/sdc1 rw,errors=remount-ro",
+            b"44 1 8:4 / /emergency_ro rw - ext4 /dev/sdd1 rw,discard",
+        ]
+        self.assertEqual(collect.readonly_mounts(mounts), {b"41", b"42"})
+
+    def test_only_dataset_mount_ids_reach_projection(self):
+        private = self.root / PRIVATE
+        private.mkdir()
+        self.env.write_text(f"USDB_CHAIN_DATA_HOST_DIR={private}\nUNRELATED=/unavailable\n")
+        self.env.chmod(0o600)
+        status, _ = evidence(self.now)
+        status["checks"]["data"] = {"state": "ok"}
+        (self.root / "kit/--json").write_text(json.dumps(status))
+        with self.env.open() as stream:
+            info = Path(f"/proc/self/fdinfo/{stream.fileno()}").read_bytes()
+        mount_id = next(row.split()[1] for row in info.splitlines() if row.startswith(b"mnt_id:"))
+        with patch.object(collect, "readonly_mounts", return_value={mount_id}):
+            self.assertEqual(collect.sample(self.opts), "blocked")
+        self.assertEqual(json.loads(self.out.read_text())["incident"], "DATA_READ_ONLY")
+        self.assertNotIn(PRIVATE, self.out.read_text())
+        with patch.object(collect, "readonly_mounts", return_value={b"9999999999"}):
+            self.assertEqual(collect.sample(self.opts), "ready")
 
     def test_prefers_existing_monitor_and_rejects_symbolic_links(self):
         directory = self.root / "console"

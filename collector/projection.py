@@ -134,7 +134,7 @@ def match_container(left, right):
 
 
 def lifecycle(overall, progress_state, membership, incident_state, components):
-    if (incident_state == "DEEP_REORG_HALTED" or overall in ("BLOCKED", "SNAPSHOT_INCOMPLETE")
+    if (incident_state in ("DEEP_REORG_HALTED", "DATA_READ_ONLY") or overall in ("BLOCKED", "SNAPSHOT_INCOMPLETE")
             or progress_state == "BLOCKED"):
         return "blocked"
     if overall == "DEGRADED" or progress_state == "FAILED":
@@ -158,7 +158,7 @@ def lifecycle(overall, progress_state, membership, incident_state, components):
         overall, "unknown")
 
 
-def project(manifest, status, progress, *, node_id, now, mining=False, pending=False,
+def project(manifest, status, progress, *, node_id, now, mining=False, pending=False, readonly=(),
             stop_receipt=None, inventory=None):
     """Join lifecycle and progress only when identity, timestamps and runtime agree."""
     network = binding(manifest)
@@ -221,6 +221,12 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
                 bg = item.get("background_validation", {})
                 if bg.get("available") is True and type(bg.get("validated")) is bool:
                     history = "validated" if bg["validated"] else "validating"
+    # RPC may still answer from memory after the filesystem has stopped accepting writes.
+    if readonly:
+        if guard != "DEEP_REORG_HALTED":
+            guard = "DATA_READ_ONLY"
+        for name in readonly:
+            components[name]["state"] = "failed"
     state = lifecycle("BLOCKED" if pending else overall, progress_state, membership, guard, components)
     if state == "ready" and (checks.get("runtime", {}).get("state") != "ready"
                              or peers.get("state") != "READY"):

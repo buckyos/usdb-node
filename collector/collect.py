@@ -25,6 +25,12 @@ from projection import MAX_AGE_MS, ObservationError, binding, project, require
 MAX_FILE = 256 * 1024
 MAX_CLI = 2 * 1024 * 1024
 SCRIPT = Path("docker/scripts/tools/usdb_node.py")
+DATA_DIRS = {
+    b"BTC_NODE_DATA_HOST_DIR": "bitcoin",
+    b"BH_DATA_HOST_DIR": "balance_history",
+    b"USDB_INDEXER_DATA_HOST_DIR": "usdb_indexer",
+    b"USDB_CHAIN_DATA_HOST_DIR": "usdb_chain",
+}
 
 
 def now_ms():
@@ -167,6 +173,37 @@ def generation(env):
     return result
 
 
+def readonly_mounts(lines):
+    """Check the filesystem, not per-mount 'ro' imposed by ProtectSystem=strict."""
+    result = set()
+    for line in lines:
+        mount, sep, fs = line.partition(b" - ")
+        fields = fs.split()
+        if sep and len(fields) >= 3 and {b"ro", b"emergency_ro"}.intersection(fields[2].split(b",")):
+            result.add(mount.split()[0])
+    return result
+
+
+def readonly_services(env):
+    """Match the real dataset directories to Linux mount IDs without a write probe."""
+    with open("/proc/self/mountinfo", "rb") as mounts:
+        readonly = readonly_mounts(mounts)
+    affected = set()
+    for line in read_file(env, private=True).splitlines():
+        key, _, path = line.strip().partition(b"=")
+        if key not in DATA_DIRS or not path.startswith(b"/"):
+            continue
+        # O_PATH resolves nested mounts, bind mounts and symlinks. No directory contents are read.
+        fd = os.open(path, os.O_PATH | os.O_DIRECTORY)
+        try:
+            with open(f"/proc/self/fdinfo/{fd}", "rb") as info:
+                if any(row.startswith(b"mnt_id:") and row.split()[1] in readonly for row in info):
+                    affected.add(DATA_DIRS[key])
+        finally:
+            os.close(fd)
+    return affected
+
+
 def collect(opts):
     script = opts.cli.resolve(strict=True)
     kit = script.parents[len(SCRIPT.parts) - 1]
@@ -184,11 +221,15 @@ def collect(opts):
     progress = None
     if not pending and overall in ("STARTING", "READY", "AWAITING_PEERS", "DEGRADED"):
         progress = get_progress(opts, script, env)
+    # Only inspect paths after the installed kit has validated its node.env.
+    readonly = set()
+    if status.get("checks", {}).get("data", {}).get("state") == "ok":
+        readonly = readonly_services(env)
     require(generation(env) == before and opts.cli.resolve(strict=True) == script, "GENERATION_CHANGED")
     require((before[0] is None) == (overall == "UNCONFIGURED") or overall == "BLOCKED",
             "GENERATION_CHANGED")
     value = project(manifest, status, progress, node_id=identity["node_id"], now=now_ms(),
-                    mining=opts.mining, pending=pending)
+                    mining=opts.mining, pending=pending, readonly=readonly)
     if first:
         atomic_json(path, identity, 0o600)
     return value
