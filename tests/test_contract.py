@@ -1,0 +1,92 @@
+"""Offline design checks. There is no runtime node or authorization provider here."""
+
+import json
+import unittest
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+
+ROOT = Path(__file__).resolve().parents[1] / "contracts"
+
+
+def load_json(path):
+    """Catch duplicate fields before the JSON parser silently drops one."""
+
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(pairs) != len(obj):
+            raise ValueError(f"Duplicate key in {path}")
+        return obj
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+
+def example(name):
+    return load_json(ROOT / "examples" / f"{name}.json")
+
+
+class TestSnapshot(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        schema = load_json(ROOT / "snapshot.schema.json")
+        Draft202012Validator.check_schema(schema)
+        cls.validator = Draft202012Validator(schema)
+
+    def test_examples(self):
+        expected = {
+            "ready": "ready", "mining": "ready", "syncing": "syncing",
+            "waiting": "awaiting_peers", "blocked": "blocked", "stopped": "stopped",
+        }
+        paths = list((ROOT / "examples").glob("*.json"))
+        self.assertEqual({p.stem for p in paths}, set(expected))
+        for path in paths:
+            with self.subTest(file=path.name):
+                obj = load_json(path)
+                self.validator.validate(obj)
+                self.assertEqual(obj["state"], expected[path.stem])
+                age = obj["served_at_ms"] - obj["observed_at_ms"]
+                self.assertTrue(0 <= age <= 120_000)
+                self.assertLessEqual(path.stat().st_size, 256 * 1024)
+
+    def test_no_implicit_mining_grant(self):
+        obj = example("mining")
+        for scopes in (["node.read"], ["mining.read"], ["node.read", "node.operate"]):
+            with self.subTest(scopes=scopes):
+                self.assertFalse(self.validator.is_valid({**obj, "scopes": scopes}))
+        obj["mining"]["work_available"] = False
+        self.assertFalse(self.validator.is_valid(obj))
+
+    def test_reject_extra_fields(self):
+        obj = example("mining")
+        for target in (obj, obj["network"], obj["mining"], obj["components"]["bitcoin"]):
+            with self.subTest(keys=list(target)):
+                target["access_token"] = "forbidden"
+                self.assertFalse(self.validator.is_valid(obj))
+                del target["access_token"]
+
+    def test_unknown_evidence_cannot_mean_ready(self):
+        obj = example("ready")
+        for changes in ({"incident": "unknown"}, {"incident": "DEEP_REORG_HALTED"},
+                        {"membership": "UNKNOWN"}, {"membership": "WAITING_FOR_PEERS"}):
+            with self.subTest(changes=changes):
+                self.assertFalse(self.validator.is_valid({**obj, **changes}))
+        for service in ("balance_history", "usdb_indexer"):
+            for value in (False, None):
+                changed = example("ready")
+                changed["components"][service]["consensus_ready"] = value
+                self.assertFalse(self.validator.is_valid(changed))
+
+    def test_incident_requires_blocked(self):
+        self.assertFalse(self.validator.is_valid({**example("blocked"), "state": "unknown"}))
+
+    def test_stopped_requires_all_services_stopped(self):
+        obj = example("stopped")
+        obj["components"]["bitcoin"]["state"] = "ready"
+        self.assertFalse(self.validator.is_valid(obj))
+
+    def test_unknown_protocol_and_invalid_bindings(self):
+        obj = example("ready")
+        self.assertFalse(self.validator.is_valid({**obj, "schema_version": "v0"}))
+        obj["network"]["genesis_hash"] = "0x1234"
+        self.assertFalse(self.validator.is_valid(obj))

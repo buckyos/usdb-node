@@ -1,0 +1,118 @@
+* { box-sizing: border-box }
+:root { --ink: #17254a; --muted: #61708a; --edge: #dfe6f2; --accent: #4255d4; --good: #087b64; --amber: #975408; --red: #b43646 }
+body { margin: 0; color: var(--ink); background: #f5f7fc; font: 15px/1.6 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; font-variant-numeric: tabular-nums }
+.frame { max-width: 1170px; margin: auto; padding-inline: 32px }
+button, select, input { font: inherit; color: inherit; cursor: pointer; accent-color: var(--accent) }
+button, select { border: 1px solid #cfdaee; background: #fff; padding: 8px 15px; border-radius: 9px; font-weight: 550 }
+button:hover, select:hover { background: #f1f4ff; border-color: #9daae8 }
+:focus-visible { outline: 3px solid #7994f6; outline-offset: 3px }
+#view:focus { outline: none }
+aside { background: #202b49; color: white; font-size: 13px }
+.bar, .top, .line, .actions, footer, .logo, nav, .route { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.bar { padding-block: 10px }
+.bar label { display: flex; gap: 9px; align-items: center }
+.bar .muted { margin-right: auto; color: #c4cde2 }
+.tag { font-weight: 650; color: #c1cfff; border: 1px solid #53617e; padding: 1px 9px; border-radius: 6px }
+.bar button, .bar select { background: #303d5d; border-color: #526383; padding: 5px 9px; font-weight: 400 }
+.bar button:hover, .bar select:hover { background: #404f71 }
+header { background: white; border-bottom: 1px solid var(--edge) }
+.top { min-height: 81px; gap: 42px }
+.logo { font-size: 23px; font-weight: 710; letter-spacing: -.8px; gap: 10px }
+.logo img { border-radius: 50% }
+nav { gap: 4px }
+nav button { font-size: 14px; padding: 8px 14px; border: 0; color: #55637f }
+nav button[aria-current] { background: #eef0ff; color: var(--accent) }
+#role { margin-left: auto; font-size: 13px; color: var(--muted) }
+main { padding-block: 36px 28px; min-height: 540px }
+.line { justify-content: space-between; margin-bottom: 22px; gap: 9px }
+.line .small { margin: 0 }
+h1, h2, h3, p { margin: 0; overflow-wrap: anywhere }
+h1 { font-size: 25px; letter-spacing: -.6px }
+h2 { font-size: 18px; letter-spacing: -.25px }
+.small, small, footer, .route { color: var(--muted); font-size: 13px }
+.route { gap: 9px; flex-wrap: wrap }
+.route b { font-size: 17px; color: var(--ink) }
+.route span { color: #9cacbb }
+.hero { background: linear-gradient(108deg, #edf1ff 5%, #e5edff 67%, #dce5ff 100%); border: 1px solid #d6e0fb; padding: 32px 36px; border-radius: 21px; position: relative; isolation: isolate; overflow: hidden }
+.hero h2 { margin: 10px 0 8px; font-size: clamp(25px,3.2vw,35px); line-height: 1.35; letter-spacing: -.85px }
+.hero p { max-width: 620px; color: #485979; margin-bottom: 20px }
+.copy { max-width: 69% }
+.illustration { position: absolute; z-index: -1; width: 355px; height: 268px; right: 3%; top: calc(50% - 134px) }
+.primary, .primary:hover, .danger, .danger:hover { color: #fff; border-color: transparent }
+.primary { background: var(--accent) }
+.primary:hover { background: #3144bf }
+.danger { background: var(--red) }
+.danger:hover { background: #912737 }
+.status { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--accent); font-size: 14px }
+.status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor }
+.ok { color: var(--good) }
+.warn { color: var(--amber) }
+.bad { color: var(--red) }
+.dim { color: var(--muted) }
+.metrics { display: grid; gap: 15px; grid-template-columns: repeat(3,minmax(0,1fr)); margin: 19px 0 }
+.card, dialog { background: white; border: 1px solid var(--edge); box-shadow: 0 3px 9px #2a3e6d04; border-radius: 16px; padding: 21px 25px }
+.card strong { display: block; font-size: 26px; margin: 2px 0; letter-spacing: -.6px }
+.block { margin-top: 19px }
+.block h2 { margin-bottom: 10px }
+.row { display: grid; grid-template-columns: 1fr 1.7fr auto; align-items: center; border-top: 1px solid #e8edf6; gap: 18px; padding-block: 15px; overflow-wrap: anywhere }
+.row:last-child { padding-bottom: 1px }
+.row .status { min-width: 90px }
+.desc, dialog p { color: #516181; font-size: 14px; overflow-wrap: anywhere }
+.details { max-width: 770px; margin-inline: auto }
+.steps { padding-left: 1.5em; color: var(--muted); font-size: 14px }
+.steps li { margin-bottom: 7px }
+.actions { margin-top: 22px }
+.check { display: flex; gap: 8px; align-items: center; margin-top: 12px; cursor: pointer }
+.check input { width: 17px; height: 17px }
+details { margin-top: 17px; overflow-wrap: anywhere }
+summary { cursor: pointer; color: var(--accent) }
+details p { margin-top: 9px; font-family: ui-monospace, monospace }
+dialog { padding: 25px; max-width: min(430px,92vw); color: var(--ink) }
+dialog::backdrop { background: #07153775 }
+dialog p { margin-top: 12px }
+footer { font-size: 12px; justify-content: space-between; padding-bottom: 18px }
+@media(max-width: 990px) {
+  .top { gap: 14px; padding-block: 15px }
+  .bar .muted { display: none }
+  .tag { margin-right: auto }
+  .illustration { width: 270px; right: 0 }
+  .frame { padding-inline: 22px }
+}
+@media(max-width: 760px) {
+  .frame { padding-inline: 16px }
+  .bar { gap: 8px }
+  .bar label { font-size: 0; gap: 0; flex: 1 }
+  .bar select { font-size: 13px; max-width: 100%; width: 100% }
+  .tag { display: none }
+  .bar::before { content: "交互原型 · 模拟数据"; width: 100%; color: #cbd6f8 }
+  .logo { font-size: 21px }
+  nav { order: 3; width: 100%; gap: 2px }
+  nav button { padding: 7px; font-size: 13px; flex: auto }
+  main { padding-top: 23px }
+  .hero { padding: 24px }
+  .illustration { display: none }
+  .copy { max-width: none }
+  .metrics { gap: 8px }
+  .card { padding: 16px }
+  .metrics .card { padding: 12px }
+  .card strong { font-size: 21px }
+  .row { grid-template-columns: 1fr auto; gap: 6px; padding-block: 12px }
+  .row .desc { grid-area: 2/1/3/3 }
+  .row .status { min-width: 0 }
+}
+@media(max-width: 520px) {
+  .bar label:first-of-type { flex-basis: 100% }
+  .metrics { grid-template-columns: 1fr }
+  .metrics .card { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 10px 16px }
+  .metrics .card small { grid-column: 1/3 }
+  #role { font-size: 12px }
+  .logo { font-size: 19px; gap: 6px }
+  .line { margin-bottom: 15px }
+  nav button { padding-inline: 4px }
+  .hero { padding: 20px }
+  .hero p { font-size: 14px }
+  .card { padding: 14px }
+  .row { font-size: 14px }
+  .route { font-size: 12px }
+  footer { gap: 4px }
+}

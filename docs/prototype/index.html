@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'self' file:; script-src 'self' file:; connect-src 'none'">
+  <title>USDBNode · 管理控制台设计预览</title>
+  <link rel="icon" href="usdb.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="demo.js" defer></script>
+</head>
+<body>
+  <aside aria-label="原型控制">
+    <div class="frame bar">
+      <span class="tag">交互原型</span><span class="muted">仅模拟数据 · 不连接真实主机</span>
+      <label>使用方式
+        <select id="mode">
+          <option value="app">BuckyOS · 已有节点</option>
+          <option value="linux">Linux · 独立部署</option>
+          <option value="native">BuckyOS · 原生托管预览</option>
+        </select>
+      </label>
+      <label>模拟场景
+        <select id="scene">
+          <option value="first">首次打开</option>
+          <option value="sync">首次同步</option>
+          <option value="waiting">等待入网</option>
+          <option value="ready" selected>已就绪</option>
+          <option value="blocked">严重事故</option>
+          <option value="stopped">已停机</option>
+          <option value="lost">失去联系</option>
+        </select>
+      </label>
+      <button id="reset">重新体验</button>
+    </div>
+  </aside>
+  <header>
+    <div class="frame top">
+      <div class="logo"><img src="usdb.png" width="35" height="35" alt="">USDBNode</div>
+      <nav aria-label="节点管理" id="nav"></nav>
+      <div id="role"></div>
+    </div>
+  </header>
+  <main class="frame" id="view" tabindex="-1"></main>
+  <footer class="frame">USDBNode · 设计评审稿<span id="notice"></span></footer>
+  <dialog id="confirm" aria-labelledby="dialog-title">
+    <form method="dialog">
+      <h2 id="dialog-title">撤销此连接的读取权限？</h2>
+      <p>Atlas 将停止向本应用提供状态。节点、挖矿和数据不受影响。再次接入需要新的邀请。</p>
+      <div class="actions"><button value="cancel" autofocus>取消</button><button value="revoke" class="danger">确认撤销</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

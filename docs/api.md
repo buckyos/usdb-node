@@ -1,0 +1,71 @@
+# 管理 API 与状态契约草案
+
+[服务架构](architecture.md) · [授权与隐私](authorization.md) · [快照 Schema](../contracts/snapshot.schema.json)
+
+所有路径均为设计提案。首版的数据平面只有读取能力，配对和撤销只修改管理授权。现有 CLI、控制台和 Explorer 都不提供以下接口。示例来自合成观测，时间以样例自己的 `served_at_ms` 为准。
+
+## 前端同源 API
+
+Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端不得直连远端管理端口。所有响应禁止缓存，除明确的登录入口外，先认证再查连接或节点。状态变化只用 POST，并校验会话、Origin 和防伪令牌。
+
+| 方法和路径 | 语义 |
+| --- | --- |
+| `GET /api/v1/session` | 返回入口类型、主体、会话到期时间和可用功能。原生部署只有实际支持时出现 |
+| `GET /api/v1/connections` | 仅列当前主体有权管理的绑定记录。连接 ID、别名、方式、有效期和最后联系时间，不返回密钥或可直接使用的地址 |
+| `POST /api/v1/pairings` | 仅限获准的实例所有者。请求体含一次性邀请和选择的 scopes，返回 202、局部申请 ID、请求指纹、失效时间和最小轮询间隔 |
+| `GET /api/v1/pairings/{id}` | 仅创建者查看本地申请，状态为 pending、approved、active、denied、expired 或 cancelled。active 时返回连接 ID |
+| `GET /api/v1/connections/{id}/snapshot` | 读取当前授权的 [v1 快照](../contracts/examples/ready.json)。校验响应主体、网络与时效，检查返回 scopes 是当前绑定允许的子集 |
+| `POST /api/v1/connections/{id}/disconnect` | `revoke` 请求节点撤销本连接，`forget` 只删除本地绑定。分别报告 `revoked` 或 `local_only`，后者不能显示为节点端撤销成功 |
+
+同源连接 ID 是按主体隔离的随机引用，节点 ID 是主机管理实例的稳定标识。Linux 默认一条本地连接，不向本地连接提供解除远程授权的错误入口。本机创建邀请、审批、列出授权和强制撤销走运维账号的 Unix socket，独立于 App 会话。
+
+## App 后端与节点之间
+
+| 路由 | 身份与约束 |
+| --- | --- |
+| `POST /pair/v1/claims` | 专用 TLS 入口。邀请证明、CSR、主体、实例和范围，原子消费后返回 `claim_id`、仅一次展示的查询凭据、失效时间和轮询下限 |
+| `POST /pair/v1/result` | 仅使用请求体中的 claim_id 及专用查询凭据。待批返回 202，批准后只交付该 CSR 对应的证书。到期、拒绝、领取窗口关闭后不可继续 |
+| `GET /node/v1/capabilities` | 强制 mTLS。验证授权和持钥，首次激活。返回授权 ID、节点 ID、网络绑定、支持的快照版本和有效权限 |
+| `GET /node/v1/snapshot` | 强制 mTLS 和 node.read。按绑定过滤，返回与同源快照相同的字段。不能指定其它节点、地址或任意 RPC |
+| `POST /node/v1/revoke-self` | 强制 mTLS，只撤销当前凭据对应的授权，不能修改其它授权 |
+
+查询凭据和私钥永不返回浏览器。批准结果若需重取，仅在激活前、原申请和有效领取窗口内返回同一证书。激活、撤销与过期检查原子化。配对入口有未完成领取时只保留对应申请的轮询路径，不重新开放认领。
+
+## 状态投影
+
+`usdbnode.snapshot.v1` 是主机侧重新构造的有限白名单。禁止透传上游 JSON，未知字段和范围拒绝。最大 256 KiB，要求 JSON 唯一键，计数与高度限非负安全整数，超范围或缺失按未知处理，不截断。客户端按 capabilities 选择共同支持的版本，字段集合变化需增加可协商版本。没有共同版本返回不兼容，禁止猜测性解析。
+
+| 输入 | 用途 | 不可推断的结论 |
+| --- | --- | --- |
+| `status --json` / `usdb-node-status:v3` | 生命周期、实际入网结果、运行检查和挖矿状态 | 非零退出码也可能是正常同步。只解析版本匹配且完整的结构化输出 |
+| `usdb-console-monitor:v1`，必要时受控采集 `status --progress-json` / `usdb-node-progress:v5` | 组件高度、阶段、后台验证。保留原始采样时间 | progress 的 overall_state 与生命周期使用不同枚举。未观察到运行不表示已经安全停机 |
+| `usdb-node-observation:v1` | readiness、持久事故、采样质量和链头 | 进度相等、RPC 可用和共识就绪相互独立。事故不可读不能解释为已解除 |
+| 受信任的 node kit 清单与网络包 | 工具版本和网络元组。与当前配置、运行时可获得的身份和已配对元组交叉检查 | 工具安装版本不能代表正在运行的镜像。网络一致不能替代升级兼容检查 |
+| 本机停机回执、controller 与 `top --json` | 确认显式停机后核心和已启用的可选工作负载确实停止 | 无回执只能说明尚未运行。保留 Bitcoin 单独报告，不能用全停样例 |
+
+服务端按以下顺序决定能否返回 HTTP 200。
+
+1. 校验身份、有效授权、网络及协议版本。与登记的网络元组存在冲突则停止读取，不将其它网络的观测合并。缺少可信的网络绑定时禁止远程配对。
+2. 按目标网络和同一运行代次合并数据。生命周期、事故、组件探测分别检查观察时间。过期的可选组件字段置空或 unknown，过期的必要观测拒绝服务。以最老的有效参与样本为 `observed_at_ms`，`served_at_ms` 为节点实际回答时间。两者为 UTC Unix 毫秒，要求差值在 0 到 120000 之间。接收端另验本地时差和请求时长。时间异常或传输超时拒用，禁止重新盖时间戳延长有效期。
+3. 先处理持久事故。明确 `DEEP_REORG_HALTED` 必须 blocked。事故检测未知时不能 ready。生命周期 `BLOCKED`、未完成恢复、`SNAPSHOT_INCOMPLETE` → blocked，`DEGRADED` → degraded，明确未知 → unknown。保留可用的脱敏证据，禁止自动解除事故。
+4. `UNCONFIGURED` → unconfigured，`ACTIVATION_REQUIRED` → activation_required，`READY_TO_START` → not_running，只有全停回执与新鲜清单一致才返回 stopped。保留 Bitcoin 时使用 not_running，组件行展示 Bitcoin 实况。`PREPARATION_REQUIRED` 与 `STARTING` 按当前证据显示 starting 或 syncing。
+5. `AWAITING_PEERS` 根据 membership 原因区分 SEED_REQUIRED、WAITING_FOR_PEERS 和 SYNCING。前两者用 awaiting_peers，第三种用 syncing，无法确认原因用 unknown。已确认的 FIRST_NODE 即使零连接也可正常入网，不能用 peer 数量覆盖工具判断。
+6. 仅当生命周期 READY、事故检查正常、入网为 CONNECTED 或 FIRST_NODE、四个组件均就绪且 BH 与 Indexer 的 consensus_ready 都为 true 时投影 ready。证据矛盾时回到 unknown 或有明确证据的同步状态。Bitcoin 的历史验证和 Ord 进度独立判断。
+7. 返回权限只能缩小。缺少 mining.read 时完全省略 mining，不能透过别名、错误详情或额外接口取得。已授权但未知时返回 UNKNOWN 和 null。ACTIVE 要求工作核对成功并且 work_available=true。
+
+| 评审输入 | 应看到的结论 |
+| --- | --- |
+| [普通节点](../contracts/examples/ready.json) | 可用，历史验证仍在进行，看不到挖矿字段 |
+| [网络首节点](../contracts/examples/mining.json) | 已确认首节点，额外授权可见实际工作 |
+| [高度已追平](../contracts/examples/syncing.json) | Indexer 共识未就绪，链仍在等待 |
+| [等待 Seed](../contracts/examples/waiting.json) | 指向同网入网配置，避免反复重启 |
+| [严重事故](../contracts/examples/blocked.json) | 停止自动操作，保留现场 |
+| [已确认全停](../contracts/examples/stopped.json) | 主机管理入口仍在线 |
+
+Schema 约束响应结构与部分跨字段不变量。授权来源、时间差、链上真实性、停机回执和采样代次必须由服务检查。失联、授权撤销与超时属于请求结果，不伪造一份空的 stopped 快照。
+
+## 错误与后续任务
+
+错误体仅返回稳定代码、关联 ID 和重试属性，例如 `{"code":"OBSERVATION_STALE","request_id":"req_demo","retryable":true}`。受权的同一连接可额外显示末次成功时间。401 要求登录，403 授权拒绝，跨主体 ID 统一 404，409 绑定变化、协议不兼容或计划冲突，410 申请过期，429 按 Retry-After 退避，502 上游格式无效，503 校验服务或观测不可用，504 联系超时。TLS 层失败可能没有 HTTP 响应，禁止据此声称授权已撤销。
+
+以下是后续写操作的保留设计，**首版不注册这些路由**。在已授权连接下 `POST /plans` 只接收枚举动作与类型化参数，返回计划 ID、状态代次、影响和有效期。`POST /operations` 提交计划 ID、明确确认和 `Idempotency-Key`。按主体、节点、动作和键绑定参数摘要，重试同一内容返回原任务，换参数返回冲突。202 返回 `operation_id`，断线后以原键或 `GET /operations/{id}` 查询。任务状态为 queued、running、succeeded、failed、needs_review 或 cancelled。执行中未确认结果进入对账，具体完成条件见[任务设计](architecture.md)。

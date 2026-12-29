@@ -1,0 +1,48 @@
+{
+  "schema_version": "usdbnode.snapshot.v1",
+  "node_id": "node_96b821110ade40b780825246c02aa909",
+  "network": {
+    "bundle": "usdb-testnet-v1",
+    "chain_id": 202610030,
+    "network_id": 202610030,
+    "genesis_hash": "0xb0b6ebc9a6c2e051855c2d61dff9a51635ea1db09c898a3c0126e27b9e779314",
+    "bitcoin_network": "btc-mainnet",
+    "activation_registry_id": "53b4bfed53b55a4accbd947d04d113a684f1af896d39d2d9bd984e07ad543f32"
+  },
+  "kit_release": "usdb-testnet-v1-r27",
+  "observed_at_ms": 1794292000000,
+  "served_at_ms": 1794292008000,
+  "scopes": [
+    "node.read"
+  ],
+  "state": "blocked",
+  "membership": "UNKNOWN",
+  "incident": "DEEP_REORG_HALTED",
+  "bitcoin_history": "unknown",
+  "components": {
+    "bitcoin": {
+      "state": "unknown",
+      "current": null,
+      "target": null,
+      "consensus_ready": null
+    },
+    "balance_history": {
+      "state": "unknown",
+      "current": null,
+      "target": null,
+      "consensus_ready": null
+    },
+    "usdb_indexer": {
+      "state": "unknown",
+      "current": null,
+      "target": null,
+      "consensus_ready": null
+    },
+    "usdb_chain": {
+      "state": "unknown",
+      "current": null,
+      "target": null,
+      "consensus_ready": null
+    }
+  }
+}
