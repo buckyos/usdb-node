@@ -162,7 +162,7 @@ function Details({ items }: { items: [string, string | number][] }) {
 export const tabs = { overview: '概览', services: '同步与网络', mining: '挖矿', maintenance: '维护' }
 export type Tab = keyof typeof tabs
 
-export function Overview({ s, tab, navigate }: { s: Snapshot; tab: Tab; navigate: (tab: Tab) => void }) {
+export function Overview({ s, tab, navigate, remote = false }: { remote?: boolean; s: Snapshot; tab: Tab; navigate: (tab: Tab) => void }) {
   const [title, detail] = summary(s)
   const { network: n, components: c } = s
   const active = s.mining?.state === 'ACTIVE'
@@ -181,7 +181,7 @@ export function Overview({ s, tab, navigate }: { s: Snapshot; tab: Tab; navigate
           <div>
             <div className={'status ' + s.state}>
               <Icon size={17} />
-              {s.state === 'ready' ? members[s.membership] : '本机观测'}
+              {s.state === 'ready' ? members[s.membership] : remote ? '节点观测' : '本机观测'}
               <span> · {date(s.observed_at_ms)}</span>
             </div>
             <h2>{title}</h2>

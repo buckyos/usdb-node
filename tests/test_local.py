@@ -141,6 +141,11 @@ class LocalTests(unittest.TestCase):
         self.file.unlink()
         (self.file.parent / ".identity").unlink()
         cli = Path(KIT).resolve(strict=True)
+        # Signed kits verify their public release artifacts using OpenSSL.
+        # Keep Docker, systemctl and every other host command off this PATH.
+        tools = self.state.parent / "no-external-tools"
+        tools.mkdir(exist_ok=True)
+        (tools / "openssl").symlink_to(Path("/usr/bin/openssl").resolve(strict=True))
         env = self.state.parent / "isolated/node.env"
         env.parent.mkdir()
         self.login()

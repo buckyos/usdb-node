@@ -1,0 +1,39 @@
+[Unit]
+Description=USDBNode opt-in private read-only bridge
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/usdbnode-pair.conf
+
+[Service]
+User=usdbnode-pair
+Group=usdbnode-pair
+SupplementaryGroups=usdbnode
+EnvironmentFile=/etc/usdbnode-pair.conf
+ExecStart=/usr/bin/python3 -B /opt/usdbnode-pair/remote/reader.py serve --host ${NODE_IP} --peer ${OOD_IP} --port ${NODE_PORT}
+StateDirectory=usdbnode-pair
+StateDirectoryMode=0700
+RuntimeDirectory=usdbnode-pair
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=10
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+PrivateDevices=true
+PrivateTmp=true
+NoNewPrivileges=true
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/data -/run/usdbnode
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+MemoryMax=160M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,80 @@
+"""Validate the staged Worker in an interpreter without site-packages."""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+STAGE = ROOT / "deploy/buckyos/stage.py"
+
+
+@unittest.skipUnless(
+    importlib.util.find_spec("fastjsonschema")
+    and (ROOT / "web/dist-buckyos/index.html").exists(),
+    "Build the BuckyOS frontend and install the staging dependency",
+)
+class WorkerPackage(unittest.TestCase):
+    def test_offline_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "candidate"
+            args = [
+                sys.executable,
+                "-B",
+                STAGE,
+                "--zone",
+                "lab.example.test",
+                "--owner",
+                "lab",
+                "--host",
+            ]
+            for denied in ("127.0.0.1", "169.254.169.254", "some.host"):
+                self.assertNotEqual(
+                    subprocess.run(
+                        [*args, denied, root], capture_output=True
+                    ).returncode,
+                    0,
+                )
+                self.assertFalse(root.exists())
+            subprocess.run([*args, "192.168.20.10", root], check=True)
+            app = json.loads((root / "dapp_meta/app.json").read_bytes())
+            self.assertEqual(app["permissions"], [])
+            self.assertFalse(
+                app["service_config_tips"]["service_endpoints"]["www"]["expose"][
+                    "allow_guest"
+                ]
+            )
+            self.assertEqual(app["did"], "did:bns:usdbnode.lab")
+            dist = root / "dist"
+            self.assertTrue((dist / "fastjsonschema/LICENSE").is_file())
+            self.assertFalse((dist / "reader.py").exists())
+            self.assertIn("节点管理", (dist / "web/index.html").read_text())
+            script = """
+import json,sys
+import main,client,wire
+assert 'jsonschema' not in sys.modules
+for raw in json.load(sys.stdin):
+    assert wire.valid_snapshot(raw)
+    raw["components"]["bitcoin"]["private_field"]="must never pass"
+    assert not wire.valid_snapshot(raw)
+    del raw["components"]["bitcoin"]["private_field"]
+    raw["scopes"]=["node.read","node.operate"]
+    assert not wire.valid_snapshot(raw)
+assert client.generate()[1].startswith("-----BEGIN CERTIFICATE REQUEST-----")
+"""
+            examples = [
+                json.loads(p.read_bytes())
+                for p in (ROOT / "contracts/examples").glob("*.json")
+            ]
+            self.assertEqual(len(examples), 6)
+            subprocess.run(
+                [sys.executable, "-B", "-S", "-c", script],
+                check=True,
+                cwd=dist,
+                env={"HOME": tmp, "PATH": os.devnull},
+                input=json.dumps(examples).encode(),
+            )

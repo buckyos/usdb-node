@@ -65,7 +65,7 @@ const key = 'usdbnode.proof'
 export const hasProof = () => !!sessionStorage.getItem(key)
 export const forget = () => sessionStorage.removeItem(key)
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers()
   if (init.body) headers.set('Content-Type', 'application/json')
   const proof = sessionStorage.getItem(key)

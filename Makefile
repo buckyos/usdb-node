@@ -1,4 +1,4 @@
-.PHONY: build web-build test
+.PHONY: build web-build app-build test
 
 build: web-build
 	cargo build --locked
@@ -7,7 +7,11 @@ web-build:
 	npm --prefix web ci --ignore-scripts --no-audit --no-fund
 	npm --prefix web run build
 
+app-build:
+	npm --prefix web run build -- --mode buckyos
+
 test: build
+	$(MAKE) app-build
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 	cargo test --locked

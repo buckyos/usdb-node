@@ -2,7 +2,7 @@
 
 USDBNode 是面向 USDB 节点所有者和运维人员的私有管理控制台。打开首页，用户应能判断节点能否使用、还在等什么，以及接下来由谁处理。Linux 用户保留现有 `usdb-node` 命令行入口。
 
-**M1 已有可从源码运行的 Linux 本机只读控制台。** [启动与验证](docs/m1.md) 介绍采集器、本机登录、SSH 隧道和分账号运行。管理服务命令为 `usdbnode`，已有节点工具仍叫 `usdb-node`。BuckyOS 接入、原生托管和节点写操作保留在后续阶段。
+**M1 已有可从源码运行的 Linux 本机只读控制台。** [启动与验证](docs/m1.md) 介绍采集器、本机登录、SSH 隧道和分账号运行。管理服务命令为 `usdbnode`，已有节点工具仍叫 `usdb-node`。[M2 已支持通过标准 BuckyOS Worker 接入已有节点](docs/m2.md)，包含一次性邀请、本机审批、双向 TLS 和撤销。原生托管和节点写操作保留在后续阶段。
 
 ![M1 实际控制台，使用合成节点观测](docs/m1-overview.png)
 
@@ -22,7 +22,7 @@ USDBNode 是面向 USDB 节点所有者和运维人员的私有管理控制台�
 
 下载仓库后在浏览器直接打开 [交互原型](docs/prototype/index.html)。它使用模拟数据，没有网络请求，不接收真实凭据。点击“重新体验”走一遍配对流程，再用顶部场景选择器比较等待入网、已就绪和失联。在“连接与授权”中体验在线撤销与离线移除的区别。
 
-也可直接查看[原型截图](docs/prototype/overview.png)。原型包含未来的远程授权流程。
+也可直接查看[原型截图](docs/prototype/overview.png)。实际应用的[接入入口](docs/m2-intro.png)、[指纹核对](docs/m2-review.png)和[授权概览](docs/m2-overview.png)使用合成数据截图。
 
 1. [产品设计](docs/product.md) 说明用户任务、页面、状态优先级、操作文案与验收条件。
 2. [管理服务架构](docs/architecture.md) 说明组件职责、现有工具复用、进程生命周期、写操作和故障恢复。

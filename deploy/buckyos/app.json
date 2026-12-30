@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "did": "did:bns:usdbnode.alice",
+  "name": "usdbnode",
+  "version": "0.2.0",
+  "owner": "did:bns:alice",
+  "author": "did:bns:alice",
+  "show_name": "USDBNode",
+  "categories": ["dapp"],
+  "permissions": [],
+  "window": { "mobile_header": "standard" },
+  "selector_type": "single",
+  "service_config_tips": {
+    "service_endpoints": {
+      "www": {
+        "protocol": "http",
+        "inner_port": 3000,
+        "required": true,
+        "expose": { "route": { "type": "web" }, "scope": "", "allow_guest": false }
+      }
+    }
+  },
+  "presentation": {
+    "title": { "zh-CN": "USDBNode", "en": "USDBNode" },
+    "summary": { "zh-CN": "连接已有 USDB 节点，查看同步、组件和挖矿状态。" },
+    "description": {},
+    "icons": {},
+    "links": {},
+    "license": "UNLICENSED"
+  }
+}

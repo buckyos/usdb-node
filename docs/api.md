@@ -2,7 +2,7 @@
 
 [服务架构](architecture.md) · [授权与隐私](authorization.md) · [快照 Schema](../contracts/snapshot.schema.json)
 
-[M1 本机实现](m1.md) 注册下列五条接口，连接固定为 `local`。其余路径为设计提案。示例来自合成观测，时间以样例自己的 `served_at_ms` 为准。
+[M1 本机实现](m1.md) 注册下列五条接口，连接固定为 `local`。[M2 BuckyOS 应用](m2.md) 实现下文的配对和只读接口。示例来自合成观测，时间以样例自己的 `served_at_ms` 为准。
 
 | 本机接口 | 当前行为 |
 | --- | --- |
@@ -14,16 +14,17 @@
 
 除登录外，上述请求同时需要 Cookie 和 `X-USDBNode-Proof` 请求头。POST 必须携带匹配的 Origin。拒绝查询参数。节点 CLI、旧控制台和 Explorer 不提供这些接口。
 
-## 后续跨部署模式的同源 API
+## M2 应用同源 API
 
 Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端不得直连远端管理端口。所有响应禁止缓存，除明确的登录入口外，先认证再查连接或节点。状态变化只用 POST，并校验会话、Origin 和防伪令牌。
 
 | 方法和路径 | 语义 |
 | --- | --- |
-| `GET /api/v1/session` | 返回入口类型、主体、会话到期时间和可用功能。原生部署只有实际支持时出现 |
-| `GET /api/v1/connections` | 仅列当前主体有权管理的绑定记录。连接 ID、别名、方式、有效期和最后联系时间，不返回密钥或可直接使用的地址 |
-| `POST /api/v1/pairings` | 仅限获准的实例所有者。请求体含一次性邀请和选择的 scopes，返回 202、局部申请 ID、请求指纹、失效时间和最小轮询间隔 |
-| `GET /api/v1/pairings/{id}` | 仅创建者查看本地申请，状态为 pending、approved、active、denied、expired 或 cancelled。active 时返回连接 ID |
+| `GET /api/v1/session` | 通过 verify-hub 核验所有者，返回 mode、subject、expires_in 和 proof。后续每条请求同时带 Cookie 和 X-USDBNode-Proof |
+| `GET /api/v1/connections` | 仅列当前主体有权管理的绑定记录。连接 ID、别名、授权状态、指纹、有效期及已有的最后联系时间，不返回密钥或可直接使用的地址 |
+| `POST /api/v1/pairings/preview` | 只校验 invitation 中的私网目标、网络、期限、范围及节点 CA 指纹。无出站连接，不消费邀请 |
+| `POST /api/v1/pairings` | 仅限获准的实例所有者。请求体含一次性 invitation、确认的 ca_sha256 和选择的 scopes，返回 202、局部申请 ID、请求指纹、失效时间和最小轮询间隔 |
+| `GET /api/v1/pairings/{id}` | 仅创建者查看本地申请，状态为 pending、approved、active、denied、expired、cancelled 或 revoked。申请与连接使用同一 App 本地 ID |
 | `GET /api/v1/connections/{id}/snapshot` | 读取当前授权的 [v1 快照](../contracts/examples/ready.json)。校验响应主体、网络与时效，检查返回 scopes 是当前绑定允许的子集 |
 | `POST /api/v1/connections/{id}/disconnect` | `revoke` 请求节点撤销本连接，`forget` 只删除本地绑定。分别报告 `revoked` 或 `local_only`，后者不能显示为节点端撤销成功 |
 

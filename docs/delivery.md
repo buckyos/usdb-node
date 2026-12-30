@@ -12,7 +12,7 @@
 | [生命周期](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/docker/scripts/tools/usdb_node.py#L5598-L5628)、[观测](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/doc/handbook/node/observations.md)、[入网](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/docker/scripts/tools/usdb_peers.py#L96-L108) | 优先消费机器可读数据。状态、进度和入网使用各自的枚举。首节点单独判断 |
 | [现有 Web](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/web/usdb-console-app/src/App.tsx)、[服务路由](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/src/btc/usdb-control-plane/src/server.rs#L202-L275)、[监控导出](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/docker/scripts/tools/control_plane_monitor.py#L37-L83) | 现有界面还有通知、钱包和开发入口。私有快照与令牌同目录，不能直接挂载给远端 App |
 | [网络包](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/docker/networks/testnet-v1/network.json)、[安装要求](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/doc/handbook/node/requirements.md) | 示例网络为 USDB testnet-v1，使用 Bitcoin 主网数据。普通全新节点按该版本要求至少 32 GB 有效内存，文件系统总量与可用空间各 1.5 TiB，Ord 额外 300 GiB。接入已有节点的 OOD 无需重复预留链盘 |
-| BuckyOS [脚本应用](https://github.com/buckyos/buckyos/blob/fb5722560c6448f4cc008a55a297d70d667976cd/sdk/zh_CN/app-script-host.md) 和[登录校验](https://github.com/buckyos/buckyos/blob/fb5722560c6448f4cc008a55a297d70d667976cd/sdk/zh_CN/app-port-existing.md#L219-L245) | 候选为 TypeScript 脚本 PIKG。网关及实例端口都需验证身份。优先验证标准容器 Worker，Lite 与原生脚本另测 |
+| BuckyOS [脚本应用](https://github.com/buckyos/buckyos/blob/fb5722560c6448f4cc008a55a297d70d667976cd/sdk/zh_CN/app-script-host.md) 和[登录校验](https://github.com/buckyos/buckyos/blob/fb5722560c6448f4cc008a55a297d70d667976cd/sdk/zh_CN/app-port-existing.md#L219-L245) | M2 使用标准容器 Worker 的 Python 脚本 PIKG。网关及实例端口都需验证身份。Lite 与原生脚本另测 |
 | [镜像选择](https://github.com/buckyos/buckyos/blob/fb5722560c6448f4cc008a55a297d70d667976cd/src/kernel/node_daemon/src/app_loader.rs#L1273-L1289)、[启动](https://github.com/buckyos/buckyos/blob/fb5722560c6448f4cc008a55a297d70d667976cd/src/kernel/node_daemon/src/app_loader.rs#L1490-L1563)和[移除](https://github.com/buckyos/buckyos/blob/fb5722560c6448f4cc008a55a297d70d667976cd/src/kernel/node_daemon/src/app_loader.rs#L2778-L2790) | 此路径选取一个业务镜像。不能依赖强制移除容器完成链库写盘。[#981](https://github.com/buckyos/buckyos/issues/981) 是平台讨论，未假定未来采用某种清单格式 |
 
 原型复用项目提供的 USDB 现有图标，与 [Explorer 的资源](https://github.com/buckyos/usdb-explorer/blob/ecb1c647a0665e2bf70b321115971fb1deecd3cc/frontend/overlay/public/assets/usdb/logo.png)相同。其余节点名称、用户、时间、进度和示意指纹均为模拟数据。
@@ -28,7 +28,7 @@
 | M4 受限远程操作 | 独立授权、操作确认和审计 | 满足主体证明或逐次本机批准条件，复用 M3 执行器。网络重置、删除、解除事故及私钥操作不开放 |
 | 原生托管 | 一键安装、资源和生命周期适配，共用管理接口 | 可并行调研下列平台条件。与接入已有节点分别发布及验收 |
 
-**[M1 工程实现](m1.md)** 已打通采集、只读服务和控制台。版本适配器逐一对照[六份输出](../contracts/examples/)，覆盖停机、权限、不可观测和网络身份冲突的负例。实机故障路径已联调，健康节点、恢复流程与分账号常驻部署待验收。
+**[M1 工程实现](m1.md)** 已打通采集、只读服务和控制台。版本适配器逐一对照[六份输出](../contracts/examples/)，覆盖停机、权限、不可观测和网络身份冲突的负例。已在实机验证只读盘故障、普通节点首次同步及分账号常驻部署。完整同步、入网和故障盘恢复仍待验收。
 
 注意 [node kit 的文件探测](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/docker/scripts/tools/usdb_mining.py#L114-L145)。运维账号无权读取事故标记时，状态采集可能通过临时只读 Docker 容器获取证据。采集由主机定时执行，网页请求只能取结果。验收时区分一次性探测和业务容器变更。禁止启动任何探测容器的环境暂不适用当前采集器。
 
@@ -53,6 +53,26 @@
 - 现场的 ext4 数据盘报告 `rw,emergency_ro`，部分容器在重启，链 RPC 仍能读取旧高度。原始 CLI 报告 DEGRADED，原页面把 USDB 链标为已就绪。复测时两条采集路径都返回 `blocked` 与 `DATA_READ_ONLY`，受影响的组件不再显示就绪，保留可读高度。指定 `--mining` 的独立采样显示 UNKNOWN。故障原因与恢复后的出块、共识、首节点状态尚未验证。
 - BuckyOS OOD 的安装标识为 `release 0.7.1+build261228`。局域网直连 M1 端口被拒绝，符合回环限制。未登记或安装 PIKG，应用身份、配对和撤销仍属 M2。
 
+### 2026-12-29 独立测试节点与 OOD 联调
+
+在 Ubuntu 26.04.1 虚拟机上安装同一份 r27 工具包，使用 Docker 29.1.3、Compose 2.40.3 和 `18f0757` 的 Linux musl 构建。新建独立的 testnet-v1 普通全节点，未启用挖矿和 Ord。以下是首次同步阶段的观测。
+
+- 节点工具和采集器由管理员运行。采集器清空 Linux capability 集合，仍能查询 Docker，需按高权限服务保护。Web 使用独立的无登录账号，仅读取脱敏快照，实测无法读取采集身份、节点配置、P2P 私钥或 Docker socket。Web 服务的挂载命名空间还隐藏了数据盘。
+- 虚拟机动态回收 100 MiB 后，超过 r27 的 16 MiB 资源漂移容差。CLI 返回 `BLOCKED`，控制台隐藏组件高度，快照导入继续，随后控制器在切换预算时退出。等 Core 校验并激活高度 935000 的快照后正常停机，按 32 GB 有效容量重算自动预算，将虚拟机最低内存调至 32 GiB。恢复时保留原身份和快照，进入 `overlap` 阶段。内存预算和虚拟机保底值使用不同单位。
+- 资源切换期间采集器检测到 `GENERATION_CHANGED`，拒绝合并不同代的观测，下一次采样自动恢复。使用 monitor 和 CLI 分别采样约 0.6 秒和 3.4 秒，均报告 `syncing`。Bitcoin 前台和后台验证高度分开核对，余额历史导入的 UTXO 数量未显示为区块高度。索引仍待共识就绪，尚未验证 USDB 入网。
+- 余额历史扫描期间，Docker 探测 28010 端口超时后标记 `unhealthy`。实测 TCP 连接被拒绝，进程无重启，扫描计数持续增加。r27 的[服务启动顺序](https://github.com/buckyos/usdb/blob/f2b9f97c22ecc849263a898ef3ecff417b6b5572/src/btc/balance-history/src/runtime.rs#L134-L159)要求先完成原生导入，再启动 RPC。应同时检查导入进度和错误，导入后再验证端口及共识状态。
+- OOD 主机直连管理端口被拒绝。经临时 SSH 回环转发，OOD 上的 HTTP 客户端与开发机 Chromium 读到相同观测时间和 Bitcoin 高度。未登录、票据重放和退出后访问均返回 401，登录后只能读取 `node.read`，提交操作返回 404。独立重启管理服务后，旧会话和未使用的旧票据均失效，新票据可重新登录。业务容器 ID、采集器和节点服务 PID、节点配置及身份均未改变。测试结束后关闭隧道。尚未安装 PIKG 或验证 BuckyOS 应用身份与配对。
+
+### M2.1 与 M2.2 独立接入验证
+
+[部署指南](m2.md)覆盖标准 Worker、登录校验、私网策略、审批、撤销和恢复。当前工程使用一个脚本子包和无 Docker 权限的独立 Linux 读取服务。M1 的状态采集、回环登录和 Web 服务可以继续独立运行。
+
+- 官方 CLI 0.7.235 完成 `pikg build`、`pack` 和 `info`。Cookbook 核对脚本子包、身份和空权限清单。测试包未做作者签名，未发布。
+- 在测试 OOD 的同版本临时 Worker 中实测应用启动和到本机 verify-hub 的请求。直接 IP 请求被拒绝，缺失或无效会话无法取到私有数据。该测试手动提供实例元数据，只验证负例。
+- 在同一 OOD 用明确标记的隔离测试身份两次走通私网认领、Linux 本机比对审批、mTLS 激活、读取正在同步的节点及节点侧撤销。两次都只授予 `node.read`，原证书撤销后分别收到 `GRANT_INVALID`。已检查没有遗留有效授权。原管理服务、采集器 PID 和四个业务容器 ID 未改变。
+- 浏览器回归通过模拟的 verify-hub 连接真实临时读服务，包含 320、390 和 1200 像素宽度的检查。见[移动入口](m2-intro.png)、[核对邀请](m2-review.png)、[只读概览](m2-overview.png)。图中使用合成观测。
+- 标准安装、真实所有者登录和 Desktop 内嵌展示需在已登录的目标 Zone 验证。M2.3 另行覆盖断网、升级、卸载、重装和保留节点运行的完整验收。
+
 ### 验证范围
 
 | 对象 | 验收内容 | 当前证据 |
@@ -61,9 +81,9 @@
 | 页面流程 | 配对、等待、就绪、失联、撤权、模式切换 | [离线原型](prototype/index.html)及[浏览器测试](../tests/test_prototype.py)，无真实授权或主机操作 |
 | 本机控制台 | 登录、重放、Host 与 Origin、会话、错误时清空页面、刷新不重复执行采集 | [本机集成测试](../tests/test_local.py)使用真实服务和模拟工具包，[运行截图](m1-overview.png)使用合成观测 |
 | 采集器 | 只读调用、监控回退、超时、非零退出码、配置与网络变更、停机、过期 | [采集与投影测试](../tests/test_projection.py)。全停回执仅有合成样例 |
-| 主机隔离 | 关闭旧控制台、禁用监控、Docker 故障与分账号访问 | systemd 模板在临时路径替换安装目录后通过静态校验，尚未在独立主机安装运行 |
-| 身份与撤销 | 未登录、伪造主体、跨实例、错误网络、重复认领、证书过期、吊销、离线移除、访问范围变化 | 未测 |
-| BuckyOS | 密钥存储、受限出站、TLS 信任根、网关与直连、iframe、升级、重装、断网恢复 | 未测 |
+| 主机隔离 | 关闭旧控制台、禁用监控、Docker 故障与分账号访问 | 已在独立主机使用调整后的 systemd 模板验证分账号运行和管理服务独立重启。旧控制台停用、监控中断及 Docker 故障待实测 |
+| 身份与撤销 | 未登录、伪造主体、跨实例、错误网络、重复认领、证书过期、吊销、离线移除、访问范围变化 | [配对测试](../tests/test_pairing.py)覆盖并发、授权到期、重启、网络绑定、领取重试和撤销。实机验证隔离 Worker 跨机读取及撤销 |
+| BuckyOS | 密钥存储、受限出站、TLS 信任根、网关与直连、iframe、升级、重装、断网恢复 | [认证及页面测试](../tests/test_buckyos.py)、[打包校验](../tests/test_worker_package.py)。标准安装与生命周期另验 |
 | 运维和恢复 | CLI 冲突、任务提交前后崩溃、停机写盘、保留 Bitcoin、授权库备份恢复 | 未测 |
 | 平台托管 | 多组件冷装、单写者、资源变更、停止、保留数据重装、诊断及恢复 | 待平台能力和独立验证 |
 
