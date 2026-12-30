@@ -146,6 +146,9 @@ class LocalTests(unittest.TestCase):
     def test_negotiated_diagnostic_retains_v1_for_existing_clients(self):
         self.login()
         sample = json.loads(self.file.read_text())
+        self.assertEqual(sample["schema_version"], "usdbnode.snapshot.v3")
+        _, text = self.http("GET", SNAPSHOT, 200, **{"X-USDBNode-Accept-Activity": "usdbnode.snapshot.v3"})
+        self.assertEqual(json.loads(text)["activity"], sample.pop("activity"))
         sample.update(schema_version="usdbnode.snapshot.v2", state="blocked", diagnostic="RESOURCE_INVALID")
         self.file.write_text(json.dumps(sample))
         _, text = self.http("GET", SNAPSHOT, 200)
@@ -213,6 +216,7 @@ class LocalTests(unittest.TestCase):
             page.get_by_role("button", name="刷新").click()
             page.get_by_text("Bitcoin 正在同步").wait_for()
             page.get_by_text("距离已知链头还差 1 个区块", exact=False).wait_for()
+            sample.pop("activity")
             sample.update(state="unknown", schema_version="usdbnode.snapshot.v2", bitcoin_history="unknown")
             sample["components"]["bitcoin"].update(state="unknown", current=None, target=None)
             for code, title in (("BITCOIN_RPC_TIMEOUT", "Bitcoin RPC 响应超时"),

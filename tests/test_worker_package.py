@@ -92,6 +92,14 @@ for raw in json.load(sys.stdin):
         assert wire.valid_snapshot(wire.negotiate(new, ""))
         assert not wire.valid_snapshot(dict(new, state="ready"))
         assert not wire.valid_snapshot(dict(new, diagnostic="PRIVATE"))
+        rich = dict(new, schema_version=wire.ACTIVITY, activity=dict(source="monitor", processes={},
+                    duration_ms=25000, lifecycle_ms=223))
+        assert wire.valid_snapshot(rich)
+        assert wire.negotiate(rich, wire.DIAGNOSTICS) == new
+        assert wire.negotiate(rich, wire.DIAGNOSTICS, wire.ACTIVITY) == rich
+        assert wire.valid_snapshot(wire.negotiate(rich, ""))
+        rich["activity"]["processes"]["bitcoin"] = dict(state="running", secret="untrusted")
+        assert not wire.valid_snapshot(rich)
     raw["components"]["bitcoin"]["private_field"]="must never pass"
     assert not wire.valid_snapshot(raw)
     del raw["components"]["bitcoin"]["private_field"]

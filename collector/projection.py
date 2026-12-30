@@ -159,6 +159,114 @@ def bitcoin_diagnostic(item):
             item.get("progress_phase"), "BITCOIN_UNAVAILABLE")
 
 
+STARTUP = ("starting", "loading_block_index", "loading_wallet", "validating_snapshot",
+           "reinitializing_chainstate", "verifying_blocks")
+SNAPSHOT = ("downloading", "download_retry", "verifying_file", "waiting_for_core", "waiting_for_headers", "waiting_for_rpc",
+            "core_reading", "core_flushing_cache", "core_flushing", "core_loading", "core_verifying",
+            "core_activating", "file_verified", "file_published")
+METHODS = ("getblockchaininfo", "getnetworkinfo", "getchainstates", "getblockhash", "getblockheader", "getindexinfo")
+
+
+def bitcoin_probe(report):
+    # Older kits sometimes sampled Bitcoin twice. Keep the timeout or longest observation.
+    return max((p for p in report.get("probes", []) if p.get("service") == "bitcoin"
+                and number(p.get("duration_ms")) is not None
+                and p.get("outcome") in ("ok", "timeout", "failed", "not_ready")),
+               key=lambda p: (p["outcome"] == "timeout", p["duration_ms"]), default=None)
+
+
+def bitcoin_wait(checks, progress, components, probe, source):
+    """Only a Bitcoin-only readiness wait may explain an otherwise degraded lifecycle."""
+    runtime = checks.get("runtime", {})
+    readiness = runtime.get("readiness", {})
+    if (runtime.get("state") != "degraded" or readiness.get("btc-node") not in ("not_ready", "timeout")
+            or not all(readiness.get(k) == "ready" for k in ("balance-history", "usdb-indexer"))
+            or not probe or not progress or progress.get("overall_state") in ("FAILED", "BLOCKED")
+            or any(c["state"] == "failed" for c in components.values())):
+        return None
+    if probe["outcome"] == "timeout":
+        return "unknown"
+    # For independent progress, require corroboration from the current lifecycle probe.
+    btc = components["bitcoin"]
+    if ((source == "inline" or runtime.get("bitcoin_wait") == "catching_up")
+            and probe["outcome"] == "not_ready" and btc["state"] == "syncing"
+            and btc["current"] is not None and btc["target"] is not None and btc["current"] < btc["target"]):
+        return "syncing"
+    if (source == "inline" or runtime.get("bitcoin_wait") == "initializing") and btc["state"] == "starting" and any(
+            item["id"] == "bitcoin" and item.get("progress_phase") == "initializing"
+            and item.get("startup_progress", {}).get("rpc_code") == -28 for item in progress["components"]):
+        return "starting"
+
+
+def activity(status, progress, history, source, lifecycle_ms, duration_ms, timeout_phase):
+    """Rebuild display evidence from fixed fields. No paths, process IDs, raw logs or RPC arguments."""
+    value = dict(source=source, lifecycle_ms=lifecycle_ms, duration_ms=duration_ms, processes={})
+    if timeout_phase:
+        value["timeout_phase"] = timeout_phase
+    progress = progress or {}
+    sample = progress.get("collection", {})
+    if source == "monitor" and number(sample.get("duration_ms")) is not None:
+        value["monitor_ms"] = sample["duration_ms"]
+    for name in SERVICES:
+        current = status.get("observations", {}).get("services", {}).get(name, {}).get("runtime", {})
+        previous = progress.get("observations", {}).get("services", {}).get(name, {}).get("runtime", {})
+        runtime = current if current.get("state") else previous
+        if runtime.get("status") != "available" or runtime.get("state") not in (
+                "running", "created", "restarting", "exited", "dead", "paused", "removing"):
+            continue
+        row = dict(state=runtime["state"])
+        if runtime.get("health") in ("healthy", "starting", "unhealthy"):
+            row["health"] = runtime["health"]
+        if number(runtime.get("restart_count")) is not None:
+            row["restarts"] = runtime["restart_count"]
+        if runtime["state"] == "running" and runtime.get("started_at"):
+            observed = (status if runtime is current else progress)["observations"]["observed_at"]
+            elapsed = timestamp(observed) - timestamp(runtime["started_at"])
+            if elapsed >= 0:
+                row["uptime_secs"] = elapsed // 1000
+        value["processes"][name] = row
+    for item in progress.get("components", []):
+        if (item.get("observation_unavailable") or item.get("last_observed_at")
+                or item.get("display_state") in ("STALE", "UNAVAILABLE")):
+            continue
+        phase = item.get("progress_phase")
+        if item["id"] == "bitcoin":
+            bg = item.get("background_validation", {})
+            if (history == "validating" and number(bg.get("height")) is not None
+                    and number(bg.get("target")) and bg["height"] <= bg["target"]):
+                value["background"] = dict(height=bg["height"], target=bg["target"])
+            startup = item.get("startup_progress", {})
+            if phase == "initializing" and startup.get("rpc_code") == -28 and startup.get("phase") in STARTUP:
+                value["startup"] = startup["phase"]
+                if number(item.get("stage_elapsed_secs")) is not None:
+                    value["startup_secs"] = item["stage_elapsed_secs"]
+                percent = number(startup.get("progress_percent"))
+                if percent is not None and percent <= 100 and startup["phase"] == "verifying_blocks":
+                    value["startup_percent"] = percent
+        elif item["id"] == "snapshot" and phase in SNAPSHOT and item.get("state") not in ("FAILED", "BLOCKED", "READY"):
+            value["snapshot"] = phase
+            unit = {"core_reading": "utxos", "downloading": "bytes", "download_retry": "bytes"}.get(phase)
+            if (unit and item.get("unit") == unit and number(item.get("current")) is not None
+                    and number(item.get("total")) and item["current"] <= item["total"]):
+                value["snapshot_progress"] = dict(current=item["current"], target=item["total"], unit=unit)
+        elif item["id"] == "balance_history" and phase in ("importing", "verifying", "replaying", "waiting_for_blocks"):
+            value["bootstrap"] = phase
+            if phase == "importing" and item.get("unit") == "utxos" and number(item.get("current")) is not None:
+                value["imported"] = item["current"]
+    # Keep timings tied to the sample they describe, even if heights came from another source.
+    for report, key in ((status, "lifecycle_probe"), (progress, "progress_probe")):
+        if report is progress and source == "inline" and "lifecycle_probe" in value:
+            continue
+        probe = bitcoin_probe(report)
+        if not probe:
+            continue
+        row = dict(duration_ms=probe["duration_ms"], outcome=probe["outcome"])
+        if probe.get("rpc_slowest_method") in METHODS and number(probe.get("rpc_slowest_ms")) is not None:
+            row.update(method=probe["rpc_slowest_method"], method_ms=probe["rpc_slowest_ms"])
+        value[key] = row
+    return value
+
+
 def lifecycle(overall, progress_state, membership, incident_state, components):
     if (incident_state in ("DEEP_REORG_HALTED", "DATA_READ_ONLY") or overall in ("BLOCKED", "SNAPSHOT_INCOMPLETE")
             or progress_state == "BLOCKED"):
@@ -190,15 +298,22 @@ def lifecycle(overall, progress_state, membership, incident_state, components):
 
 
 def project(manifest, status, progress, *, node_id, now, mining=False, pending=False, readonly=(),
-            stop_receipt=None, inventory=None):
+            stop_receipt=None, inventory=None, source=None, lifecycle_ms=None, duration_ms=None,
+            progress_timeout=False):
     """Join lifecycle and progress only when identity, timestamps and runtime agree."""
     network = binding(manifest)
     release = manifest["release_id"]
-    require(status.get("schema_version") == "usdb-node-status:v3", "UNSUPPORTED_VERSION")
-    check_binding(status, network, release)
-    require(status.get("network_bundle_id") == network["bundle"], "BINDING_MISMATCH")
-    checks = status["checks"]
-    overall = status["overall_state"]
+    missing = status is None
+    if missing:
+        require(source == "monitor" and progress and progress.get("schema_version") == "usdb-console-monitor:v1"
+                and not pending and not readonly, "PROBE_TIMEOUT")
+        status = {}
+        checks, overall = {}, "UNAVAILABLE"
+    else:
+        require(status.get("schema_version") == "usdb-node-status:v3", "UNSUPPORTED_VERSION")
+        check_binding(status, network, release)
+        require(status.get("network_bundle_id") == network["bundle"], "BINDING_MISMATCH")
+        checks, overall = status["checks"], status["overall_state"]
     times = []
     components = {name: empty() for name in SERVICES}
     history = "unknown"
@@ -213,17 +328,26 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
         times.append(timestamp(obs.get("observed_at")))
         return obs
 
-    base = evidence(status)
+    base = {} if missing else evidence(status)
     guard = incident(base)
     progress_state = None
-    diagnostic = None
+    exhausted = status.get("collection", {}).get("outcome") == "timeout"
+    timeout_phase = "lifecycle" if missing else "budget" if exhausted else "progress" if progress_timeout else None
+    diagnostic = "COLLECTION_TIMEOUT" if timeout_phase else None
+    if "started_at_ms" in status.get("collection", {}):
+        times.append(number(status["collection"]["started_at_ms"]))
     if progress is not None:
         version = progress.get("schema_version")
         require(version in ("usdb-node-progress:v5", "usdb-console-monitor:v1"), "UNSUPPORTED_VERSION")
         check_binding(progress, network, release)
+        if version == "usdb-node-progress:v5" and progress.get("collection", {}).get("outcome") == "timeout":
+            diagnostic = "COLLECTION_TIMEOUT"
+            timeout_phase = timeout_phase or "progress"
+            times.append(number(progress["collection"].get("started_at_ms")))
         if version == "usdb-console-monitor:v1":
             if partial_timeout(progress):
                 diagnostic = "COLLECTION_TIMEOUT"
+                timeout_phase = timeout_phase or "monitor"
             else:
                 require(progress.get("observation_available") is True, "OBSERVATION_UNAVAILABLE")
             times.append(number(progress["observed_at_ms"]))
@@ -256,8 +380,13 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
                 diagnostic = diagnostic or bitcoin_diagnostic(item)
             if name == "bitcoin" and components[name]["state"] in ("ready", "syncing"):
                 bg = item.get("background_validation", {})
-                if bg.get("available") is True and type(bg.get("validated")) is bool:
+                if (bg.get("available") is True and type(bg.get("validated")) is bool
+                        and item.get("progress_phase") != "pre_snapshot_ibd"):
                     history = "validated" if bg["validated"] else "validating"
+    probe = bitcoin_probe(status)
+    if not diagnostic and probe and probe["outcome"] == "timeout":
+        # An independent, valid monitor height may coexist with a timed-out lifecycle RPC.
+        diagnostic, timeout_phase = "COLLECTION_TIMEOUT", "bitcoin"
     # RPC may still answer from memory after the filesystem has stopped accepting writes.
     if readonly:
         if guard != "DEEP_REORG_HALTED":
@@ -269,9 +398,10 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
         diagnostic = None
     elif state == "blocked":
         diagnostic = resource_block(status)
-    elif diagnostic:
-        # A sample failure alone cannot establish a service failure or a restart.
-        if state != "degraded":
+    else:
+        if state == "degraded":
+            state = bitcoin_wait(checks, progress, components, probe, source) or state
+        if diagnostic and (state != "degraded" or missing):
             state = "unknown"
     if state == "ready" and (checks.get("runtime", {}).get("state") != "ready"
                              or peers.get("state") != "READY"):
@@ -289,6 +419,9 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
                   incident=guard, bitcoin_history=history, components=components)
     if diagnostic:
         result.update(schema_version="usdbnode.snapshot.v2", diagnostic=diagnostic)
+    if source and (progress or progress_timeout):
+        result.update(schema_version="usdbnode.snapshot.v3", activity=activity(
+            status, progress, history, source, lifecycle_ms, duration_ms, timeout_phase))
     if mining:
         result["scopes"].append("mining.read")
         source = checks.get("mining", {})

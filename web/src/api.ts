@@ -29,7 +29,39 @@ export type Mining =
   | 'WAITING'
   | 'UNKNOWN'
 
+type Probe = {
+  duration_ms: number
+  outcome: 'ok' | 'not_ready' | 'timeout' | 'failed'
+  method?: string
+  method_ms?: number
+}
+
+export type ActivityReport = {
+  source: 'monitor' | 'inline' | 'cli'
+  timeout_phase?: 'lifecycle' | 'progress' | 'monitor' | 'budget' | 'bitcoin'
+  duration_ms: number
+  lifecycle_ms: number
+  monitor_ms?: number
+  lifecycle_probe?: Probe
+  progress_probe?: Probe
+  startup?: string
+  startup_percent?: number
+  startup_secs?: number
+  snapshot?: string
+  snapshot_progress?: { current: number; target: number; unit: 'bytes' | 'utxos' }
+  bootstrap?: string
+  imported?: number
+  background?: { height: number; target: number }
+  processes: Partial<Record<Service, {
+    state: 'running' | 'created' | 'restarting' | 'exited' | 'dead' | 'paused' | 'removing'
+    health?: 'starting' | 'healthy' | 'unhealthy'
+    uptime_secs?: number
+    restarts?: number
+  }>>
+}
+
 export interface Snapshot {
+  activity?: ActivityReport
   diagnostic?:
     | 'RESOURCE_INVALID'
     | 'RESOURCE_UNAVAILABLE'
@@ -74,7 +106,10 @@ export const forget = () => sessionStorage.removeItem(key)
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers()
-  if (path.endsWith('/snapshot')) headers.set('X-USDBNode-Accept-Snapshot', 'usdbnode.snapshot.v2')
+  if (path.endsWith('/snapshot')) {
+    headers.set('X-USDBNode-Accept-Snapshot', 'usdbnode.snapshot.v2')
+    headers.set('X-USDBNode-Accept-Activity', 'usdbnode.snapshot.v3')
+  }
   if (init.body) headers.set('Content-Type', 'application/json')
   const proof = sessionStorage.getItem(key)
   if (proof) headers.set('X-USDBNode-Proof', proof)
@@ -113,7 +148,7 @@ export async function observe(signal: AbortSignal) {
   const response = await request<Snapshot>('connections/local/snapshot', {
     signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
   })
-  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2'].includes(response.schema_version))
+  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2', 'usdbnode.snapshot.v3'].includes(response.schema_version))
     throw new RequestError('UNSUPPORTED_VERSION')
   if (
     response.served_at_ms < response.observed_at_ms ||

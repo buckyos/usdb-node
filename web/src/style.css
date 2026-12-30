@@ -92,3 +92,33 @@ dl dt { color: var(--muted) }
   .login { padding: 22px; margin-top: 38px }
   dl div { grid-template-columns: 1fr; gap: 2px }
 }
+
+.activity-heading, .job > div, .activity summary { display: flex; align-items: center; gap: 8px }
+.activity-heading, .job > div { justify-content: space-between; flex-wrap: wrap }
+.activity-heading h2 { margin: 0 }
+.activity-heading > span, .job span, .measurement span { color: var(--muted); font-size: 13px }
+.activity .late { color: #9b4a0b }
+.jobs, .measurements { display: grid; gap: 12px; margin-top: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)) }
+.job, .measurement { min-width: 0; overflow-wrap: anywhere }
+.job { padding: 13px 16px; background: #f4f6fd; border-radius: 11px }
+.job progress { display: block; width: 100%; height: 7px; margin: 10px 0 6px; border: 0; border-radius: 8px; overflow: hidden; background: #dfe5f8; accent-color: var(--accent) }
+.job progress::-webkit-progress-bar { background: #dfe5f8 }
+.job progress::-webkit-progress-value { background: var(--accent); border-radius: 8px }
+.measurement { display: grid; align-content: start; gap: 2px }
+.measurement strong { font-weight: 600 }
+.activity .hint { padding-left: 12px; border-left: 3px solid #e3a461; font-size: 14px; margin: 15px 0 0 }
+.activity details { border-top: 1px solid var(--edge); margin-top: 16px; padding-top: 12px }
+.activity summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--accent); list-style: none }
+.activity summary::-webkit-details-marker { display: none }
+.activity summary svg:last-child { margin-left: auto }
+.activity details[open] summary svg:last-child { transform: rotate(180deg) }
+.runtime-table { margin-block: 10px }
+.runtime-table > div { display: grid; grid-template-columns: 1fr 1fr 1.2fr .7fr; gap: 6px; padding-block: 8px; align-items: center; font-size: 14px }
+.runtime-table > div + div { border-top: 1px solid #edf0f8 }
+@media (max-width: 640px) {
+  .runtime-table > div { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px }
+  .runtime-table > div > :nth-child(even) { text-align: right }
+  .measurement { grid-template-columns: 1fr auto; align-items: center }
+  .measurement small { grid-column: 1 / -1 }
+  .job { padding: 12px }
+}

@@ -49,12 +49,16 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 
 主机按[快照契约](../contracts/snapshot.schema.json)重建有限白名单。禁止透传上游 JSON，未知字段和范围拒绝。最大 256 KiB，要求 JSON 唯一键，计数与高度限非负安全整数，超范围或缺失按未知处理，不截断。
 
-普通快照始终使用 `usdbnode.snapshot.v1`。有诊断信息时，采集器写入 `usdbnode.snapshot.v2`，仅新增必填的 `diagnostic` 枚举。能力查询保留 `version` 为 v1，另用 `versions` 列出支持的版本。每次 GET 快照时，支持两版的客户端发送 `X-USDBNode-Accept-Snapshot: usdbnode.snapshot.v2`。节点读取服务、本机管理服务和 BuckyOS Worker 各自先校验输入，再对未声明 v2 的请求移除诊断字段并返回 v1。旧客户端仍能看到安全状态和可用高度。未知输入版本直接拒绝。
+基础快照使用 `usdbnode.snapshot.v1`。v2 增加必填的 `diagnostic` 枚举。v3 要求 `activity`，可同时携带诊断。能力查询保留 `version` 为 v1，另用 `versions` 列出支持的版本。节点读取服务、本机管理服务和 BuckyOS Worker 各自先校验输入，再按请求能力返回投影。未知输入版本直接拒绝。
+
+新版客户端 GET 快照时同时发送 `X-USDBNode-Accept-Snapshot: usdbnode.snapshot.v2` 和 `X-USDBNode-Accept-Activity: usdbnode.snapshot.v3`。前一个请求头保留对旧服务的支持。未声明 v3 时移除 `activity`，有诊断且请求 v2 时保留诊断，其余返回 v1。降级时状态和观测时间保持不变。
+
+`activity.source` 区分独立监控 `monitor`、生命周期同轮进度 `inline` 和进度命令 `cli`。`duration_ms` 与 `lifecycle_ms` 分别为采集总耗时和生命周期查询耗时，独立监控另计 `monitor_ms`。探测只允许固定的结果码、方法名与耗时。阶段、后台高度和容器状态均为可选证据。禁止输出容器 ID、路径、命令行、日志和原始 RPC 数据。
 
 | 诊断码 | 含义 |
 | --- | --- |
 | `BITCOIN_RPC_TIMEOUT`、`BITCOIN_PROBE_TIMEOUT`、`BITCOIN_UNAVAILABLE` | 分别为 RPC 超时、宿主采样程序超时和其他观测不可用。Bitcoin 高度和历史验证均未知 |
-| `COLLECTION_TIMEOUT` | monitor 明确标记整轮超时且有部分结果。保留当轮已取得的组件数据，不根据缺失的高度推断节点重启 |
+| `COLLECTION_TIMEOUT` | 超时阶段见 `activity.timeout_phase`。包括独立监控部分结果、进度命令超时、状态命令超时、工具包预算耗尽以及状态检查中的 Bitcoin 超时。仅展示可核验的数据，缺失的高度不能证明节点重启 |
 | `RESOURCE_INVALID`、`RESOURCE_UNAVAILABLE` | 数据配置已通过检查，但运行资源检查未通过或不可用。保留 blocked，独立展示可验证的进度 |
 
 诊断快照不能报告 ready 或正在挖矿。数据盘只读和深度重组事故优先。生命周期 READY 且进度为 SYNCING、IMPORTING 或 VERIFYING 时，若已确认入网、事故检查正常、至少一个组件在同步且没有未知或失败组件，页面显示同步中。
@@ -72,7 +76,7 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 
 1. 校验身份、有效授权、网络及协议版本。与登记的网络元组存在冲突则停止读取，不将其它网络的观测合并。缺少可信的网络绑定时禁止远程配对。
 2. 按目标网络和同一运行代次合并数据。生命周期、事故、组件探测分别检查观察时间。过期的可选组件字段置空或 unknown，过期的必要观测拒绝服务。以最老的有效参与样本为 `observed_at_ms`，`served_at_ms` 为节点实际回答时间。两者为 UTC Unix 毫秒，要求差值在 0 到 120000 之间。接收端另验本地时差和请求时长。时间异常或传输超时拒用，禁止重新盖时间戳延长有效期。
-3. 先处理持久事故。明确 `DEEP_REORG_HALTED` 必须 blocked。核心数据文件系统只读时，将受影响的组件标为 failed，保留高度，整体 blocked。若无优先级更高的深度重组事故，使用 `incident=DATA_READ_ONLY`。两种阻断均禁止认证正在挖矿。事故检测未知时不能 ready。生命周期 `BLOCKED`、未完成恢复、`SNAPSHOT_INCOMPLETE` → blocked，`DEGRADED` → degraded，明确未知 → unknown。保留可用的脱敏证据，禁止自动解除事故。
+3. 先处理持久事故。明确 `DEEP_REORG_HALTED` 必须 blocked。核心数据文件系统只读时，将受影响的组件标为 failed，保留高度，整体 blocked。若无优先级更高的深度重组事故，使用 `incident=DATA_READ_ONLY`。两种阻断均禁止认证正在挖矿。事故检测未知时不能 ready。生命周期 `BLOCKED`、未完成恢复、`SNAPSHOT_INCOMPLETE` → blocked。默认保留 `DEGRADED`，仅当唯一未通过项是 Bitcoin 就绪检查且没有其他明确故障时，才按超时显示 unknown，或按预热、前台高度差分别显示 starting、syncing。使用独立进度时还需当轮生命周期的 `bitcoin_wait` 与其吻合。
 4. `UNCONFIGURED` → unconfigured，`ACTIVATION_REQUIRED` → activation_required，`READY_TO_START` → not_running，只有全停回执与新鲜清单一致才返回 stopped。保留 Bitcoin 时使用 not_running，组件行展示 Bitcoin 实况。`PREPARATION_REQUIRED` 与 `STARTING` 按当前证据显示 starting 或 syncing。
 5. `AWAITING_PEERS` 根据 membership 原因区分 SEED_REQUIRED、WAITING_FOR_PEERS 和 SYNCING。前两者用 awaiting_peers，第三种用 syncing，无法确认原因用 unknown。已确认的 FIRST_NODE 即使零连接也可正常入网，不能用 peer 数量覆盖工具判断。
 6. 仅当生命周期 READY、事故检查正常、入网为 CONNECTED 或 FIRST_NODE、四个组件均就绪且 BH 与 Indexer 的 consensus_ready 都为 true 时投影 ready。证据矛盾时回到 unknown 或有明确证据的同步状态。Bitcoin 的历史验证和 Ord 进度独立判断。

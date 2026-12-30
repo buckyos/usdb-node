@@ -505,10 +505,66 @@ class AppTest(unittest.TestCase):
                 fixture.approve(view)
                 page.get_by_role("navigation").wait_for()
                 page.locator(".hero").wait_for()
+                fixture.data.update(schema_version=w.ACTIVITY, activity=dict(
+                    source="monitor", duration_ms=8422, lifecycle_ms=8410, monitor_ms=12750,
+                    processes={k: dict(state="running", health="healthy", restarts=0, uptime_secs=14537)
+                               for k in fixture.data["components"]},
+                    background=dict(height=832533, target=935000),
+                    lifecycle_probe=dict(outcome="ok", duration_ms=7521, method="getblockchaininfo", method_ms=7277)))
+                fixture.write()
+                page.get_by_role("button", name="刷新").click()
+                page.get_by_text("832,533 / 935,000 区块", exact=True).wait_for()
+                page.get_by_text("容器运行状态", exact=True).click()
+                page.get_by_text("已运行 4 小时 2 分钟").first.wait_for()
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                 if screenshots:
                     page.screenshot(
                         path=folder / "buckyos-overview.png", full_page=True
                     )
+                    page.set_viewport_size(dict(width=1200, height=900))
+                    page.screenshot(path=folder / "activity.png", full_page=True)
+                healthy = json.loads(json.dumps(fixture.data))
+                fixture.data.update(state="unknown", diagnostic="BITCOIN_RPC_TIMEOUT", bitcoin_history="unknown")
+                fixture.data["components"]["bitcoin"].update(state="unknown", current=None, target=None)
+                fixture.data["components"]["balance_history"].update(state="syncing", current=966500,
+                                                                       target=967951, consensus_ready=False)
+                fixture.data["mining"].update(state="UNKNOWN", work_available=None)
+                activity = fixture.data["activity"]
+                activity.pop("background")
+                activity.pop("monitor_ms")
+                activity.update(source="inline", duration_ms=22450, lifecycle_ms=22442,
+                                lifecycle_probe=dict(outcome="timeout", duration_ms=20720,
+                                                     method="getblockchaininfo", method_ms=18000))
+                fixture.write()
+                page.get_by_role("button", name="刷新").click()
+                page.get_by_text("Bitcoin RPC 响应超时", exact=True).first.wait_for()
+                page.get_by_text("还差 1,451 块", exact=True).wait_for()
+                page.get_by_text("已运行 4 小时 2 分钟").first.wait_for()
+                self.assertNotIn("832,533", page.inner_text("body"))
+                if screenshots:
+                    page.screenshot(path=folder / "activity-timeout.png", full_page=True)
+                page.set_viewport_size(dict(width=320, height=740))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                activity.update(startup="verifying_blocks", startup_percent=42, startup_secs=165,
+                                duration_ms=1221, lifecycle_ms=1220)
+                activity.pop("lifecycle_probe")
+                fixture.data.pop("diagnostic")
+                fixture.data.update(state="starting")
+                fixture.data["components"]["bitcoin"].update(state="starting")
+                fixture.write()
+                page.get_by_role("button", name="刷新").click()
+                page.get_by_text("Bitcoin 正在初始化", exact=True).wait_for()
+                page.get_by_text("校验近期区块 · 42% · 已持续 2 分钟", exact=True).wait_for()
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                page.set_viewport_size(dict(width=390, height=800))
+                if screenshots:
+                    page.screenshot(path=folder / "activity-startup.png", full_page=True)
+                fixture.data = healthy
+                fixture.write()
+                page.get_by_role("button", name="刷新").click()
+                page.get_by_text("832,533 / 935,000 区块", exact=True).wait_for()
+                self.assertNotIn("部分采样超时", page.inner_text("body"))
+                fixture.data.pop("activity")
                 fixture.data.update(
                     schema_version=w.DIAGNOSTICS,
                     state="blocked",

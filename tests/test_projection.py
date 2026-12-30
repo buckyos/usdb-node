@@ -133,6 +133,70 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(value["incident"], "DATA_READ_ONLY")
         self.assertNotIn("diagnostic", value)
 
+    def test_slow_lifecycle_bitcoin_does_not_override_a_valid_monitor_height(self):
+        self.status.update(overall_state="DEGRADED", probes=[dict(service="bitcoin", outcome="timeout",
+                                                            duration_ms=21100)])
+        readiness = {"btc-node": "not_ready", "balance-history": "ready", "usdb-indexer": "ready"}
+        self.status["checks"]["runtime"].update(state="degraded", readiness=readiness)
+        self.progress = monitor(self.progress)
+        self.progress["probes"] = [dict(service="bitcoin", outcome="ok", duration_ms=400)]
+        args = dict(source="monitor", lifecycle_ms=22100, duration_ms=22102, mining=True)
+        value = self.output(**args)
+        self.assertEqual((value["state"], value["diagnostic"]), ("unknown", "COLLECTION_TIMEOUT"))
+        self.assertEqual(value["activity"]["timeout_phase"], "bitcoin")
+        self.assertEqual(value["activity"]["progress_probe"]["outcome"], "ok")
+        self.assertEqual(value["components"]["bitcoin"]["current"], 967961)
+        self.assertEqual(value["mining"]["state"], "UNKNOWN")
+        readiness["balance-history"] = "not_ready"
+        self.assertEqual(self.output(**args)["state"], "degraded")
+        readiness["balance-history"] = "ready"
+        self.status["collection"] = dict(outcome="timeout", started_at_ms=OBSERVED-20000)
+        self.assertEqual(self.output(**args)["activity"]["timeout_phase"], "budget")
+        self.assertEqual(self.output(**args)["observed_at_ms"], OBSERVED-20000)
+        self.assertNotIn("diagnostic", self.output(readonly={"bitcoin"}, **args))
+
+    def test_activity_distinguishes_startup_background_and_bootstrap_units(self):
+        self.status.update(overall_state="STARTING")
+        bitcoin, bh = self.progress["components"][:2]
+        bitcoin.update(state="STARTING", current=None, total=None, progress_phase="initializing", stage_elapsed_secs=165,
+                       startup_progress=dict(phase="verifying_blocks", rpc_code=-28, progress_percent=42))
+        snapshot = dict(id="snapshot", state="INSTALLING", unit="bytes", current=100, total=400,
+                        progress_phase="downloading")
+        self.progress["components"].append(snapshot)
+        bh.update(state="IMPORTING", unit="utxos", current=230123, progress_phase="importing")
+        opts = dict(source="inline", duration_ms=121, lifecycle_ms=120)
+        value = self.output(**opts)
+        self.assertEqual(value["activity"]["startup_percent"], 42)
+        self.assertEqual(value["activity"]["startup_secs"], 165)
+        self.assertEqual(value["activity"]["snapshot_progress"], dict(unit="bytes", current=100, target=400))
+        snapshot.update(unit="blocks")
+        self.assertNotIn("snapshot_progress", self.output(**opts)["activity"])
+        self.assertEqual(value["activity"]["imported"], 230123)
+        self.assertIsNone(value["components"]["balance_history"]["current"])
+        bitcoin["startup_progress"]["rpc_code"] = 500
+        self.assertNotIn("startup", self.output(**opts)["activity"])
+        bitcoin.update(state="SYNCING", progress_phase="pre_snapshot_ibd")
+        self.assertEqual(self.output(**opts)["bitcoin_history"], "unknown")
+
+    def test_only_same_round_warmup_or_lag_explains_bitcoin_readiness_failure(self):
+        probe = dict(service="bitcoin", outcome="not_ready", duration_ms=43)
+        self.status.update(overall_state="DEGRADED", probes=[probe])
+        self.status["checks"]["runtime"].update(state="degraded", readiness={
+            "btc-node": "not_ready", "balance-history": "ready", "usdb-indexer": "ready"})
+        opts = dict(source="inline", lifecycle_ms=75, duration_ms=79)
+        btc = self.progress["components"][0]
+        btc.update(state="SYNCING", current=960100)
+        self.assertEqual(self.output(**opts)["state"], "syncing")
+        probe.update(outcome="failed")
+        btc.update(state="STARTING", current=None, target=None, progress_phase="initializing",
+                   startup_progress=dict(phase="loading_block_index", rpc_code=-28))
+        self.assertEqual(self.output(**opts)["state"], "starting")
+        self.assertEqual(self.output(**dict(opts, source="monitor"))["state"], "degraded")
+        self.status["checks"]["runtime"].update(bitcoin_wait="initializing")
+        self.assertEqual(self.output(**dict(opts, source="monitor"))["state"], "starting")
+        self.progress.update(overall_state="FAILED")
+        self.assertEqual(self.output(**opts)["state"], "degraded")
+
     def test_resource_diagnostic_never_supersedes_incidents_or_a_pending_upgrade(self):
         self.status.update(overall_state="BLOCKED")
         self.status["checks"].update(data={"state":"ok"}, resources=dict(state="invalid", summary=PRIVATE))
@@ -226,6 +290,73 @@ class CollectorTests(unittest.TestCase):
         self.opts = SimpleNamespace(cli=self.cli, node_env=self.env, output_dir=self.root, timeout=2,
                                     mining=False, progress="auto")
         self.out = self.root / "current.json"
+
+    def test_inline_progress_without_second_command_and_allowlisted_runtime(self):
+        status, progress = evidence(self.now)
+        status["progress"] = monitor(progress, self.now)
+        status["probes"] = [dict(service="bitcoin", outcome="ok", duration_ms=4456, rpc_slowest_ms=4150,
+                                 rpc_slowest_method="getblockchaininfo", details=PRIVATE)]
+        status["progress"]["components"][0]["background_validation"].update(height=832533, target=935000)
+        status["observations"]["services"]["bitcoin"] = dict(runtime=dict(status="available", state="running",
+            started_at=iso(self.now-3601000), restart_count=0, health="healthy", env=PRIVATE))
+        (self.root / "kit/--json").write_text(json.dumps(status))
+        with self.cli.open("a") as script:
+            script.write('import os\nassert os.environ["USDB_STATUS_INLINE_PROGRESS"] == "1"\n')
+        result = collect.collect(self.opts)
+        self.assertEqual((self.root / "kit/calls").read_text(), "--json\n")
+        self.assertNotIn(PRIVATE, json.dumps(result))
+        a = result["activity"]
+        self.assertEqual((result["state"], a["source"]), ("ready", "inline"))
+        self.assertEqual(a["background"], dict(height=832533, target=935000))
+        self.assertEqual(a["processes"]["bitcoin"], dict(state="running", uptime_secs=3601, health="healthy", restarts=0))
+        self.assertEqual(a["lifecycle_probe"]["method_ms"], 4150)
+        self.assertNotIn("progress_probe", a)
+
+    def test_only_bound_monitor_can_survive_lifecycle_timeout(self):
+        path = self.root / "console/node-progress.json"
+        path.parent.mkdir()
+        now = collect.now_ms()
+        sample = monitor(evidence(now)[1], now)
+        collect.atomic_json(path, sample, 0o600)
+        with patch.object(collect, "query", side_effect=ObservationError("PROBE_TIMEOUT")):
+            with self.assertRaisesRegex(ObservationError, "PROBE_TIMEOUT"):
+                collect.collect(self.opts)
+        self.assertFalse((self.root / ".identity").exists())
+        self.assertEqual(collect.sample(self.opts), "ready")
+        self.opts.timeout = .15
+        self.opts.mining = True
+        self.cli.write_text("import time; time.sleep(30)")
+        with self.assertLogs(level="WARNING") as logs:
+            result = collect.collect(self.opts)
+        self.assertIn("phase=lifecycle", logs.output[0])
+        self.assertEqual((result["state"], result["diagnostic"]), ("unknown", "COLLECTION_TIMEOUT"))
+        self.assertEqual(result["activity"]["timeout_phase"], "lifecycle")
+        self.assertEqual(result["mining"]["state"], "UNKNOWN")
+        self.assertEqual(result["incident"], "unknown")
+        self.assertEqual(result["components"]["usdb_chain"]["current"], 154516)
+        sample["network"]["chain_id"] += 1
+        collect.atomic_json(path, sample, 0o600)
+        with self.assertRaisesRegex(ObservationError, "BINDING_MISMATCH"):
+            collect.collect(self.opts)
+        self.env.touch()
+        with self.assertRaisesRegex(ObservationError, "GENERATION_CHANGED"):
+            collect.collect(self.opts)
+        (self.root / ".usdb-upgrade-pending.json").touch()
+        with self.assertRaisesRegex(ObservationError, "PROBE_TIMEOUT"):
+            collect.collect(self.opts)
+
+    def test_legacy_fallback_shares_deadline_and_keeps_lifecycle_only(self):
+        self.opts.timeout = .6
+        with self.cli.open("a") as script:
+            script.write('import time\ntime.sleep(.2 if sys.argv[4]=="--json" else 30)\n')
+        with self.assertLogs(level="WARNING") as logs:
+            value = collect.collect(self.opts)
+        self.assertIn("phase=progress", logs.output[0])
+        self.assertEqual(value["activity"]["timeout_phase"], "progress")
+        self.assertLess(value["activity"]["duration_ms"], 790)
+        self.assertEqual((value["state"], value["diagnostic"]), ("unknown", "COLLECTION_TIMEOUT"))
+        self.assertIsNone(value["components"]["bitcoin"]["current"])
+        self.assertEqual(value["membership"], "CONNECTED")
 
     def test_superblock_flags_distinguish_systemd_sandbox(self):
         mounts = [

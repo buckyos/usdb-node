@@ -65,6 +65,8 @@ def direct_connection(ip, ood_ipv4=None):
 def exchange(ip, path, session=None, ticket=None, *, ood_ipv4=None):
     """Use a fresh connection. Never forward Zone credentials, follow redirects or retry login."""
     headers = {"Content-Type": "application/json", w.ACCEPT_SNAPSHOT: w.DIAGNOSTICS}
+    if path == "connections/local/snapshot":
+        headers[w.ACCEPT_ACTIVITY] = w.ACTIVITY
     if session:
         headers.update(
             {"Cookie": session["cookie"], "X-USDBNode-Proof": session["proof"]}

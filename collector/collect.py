@@ -109,12 +109,28 @@ def read_manifest(kit):
     return parse(data)
 
 
-def query(script, env, flag, timeout):
+def query(script, env, flag, timeout, *, inline=False):
+    started = time.monotonic()
+    try:
+        require(timeout > 0, "PROBE_TIMEOUT")
+        return _run_query(script, env, flag, started + timeout, inline)
+    except ObservationError as exc:
+        if str(exc) == "PROBE_TIMEOUT":
+            logging.warning("PROBE_TIMEOUT phase=%s elapsed_ms=%d budget_ms=%d",
+                            "lifecycle" if flag == "--json" else "progress",
+                            round((time.monotonic() - started) * 1000), max(0, round(timeout * 1000)))
+        raise
+
+
+def _run_query(script, env, flag, deadline, inline):
     """Only two fixed status commands are allowed. Bound time, bytes and descendants."""
     require(flag in ("--json", "--progress-json"))
     argv = [sys.executable, "-B", str(script), "--node-env", str(env), "status", flag]
-    deadline = time.monotonic() + timeout
-    with subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL,
+    # Older releases ignore the hints. Keep a hard parent deadline for those
+    # releases and for non-cooperative helpers. Reserve time for CLI startup.
+    child = dict(os.environ, USDB_STATUS_INLINE_PROGRESS="1" if inline else "0",
+                 USDB_STATUS_BUDGET_MS=str(max(1, min(25000, int((deadline - time.monotonic()) * 1000) - 300))))
+    with subprocess.Popen(argv, env=child, start_new_session=True, stdin=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
         data = bytearray()
         try:
@@ -132,10 +148,11 @@ def query(script, env, flag, timeout):
         except subprocess.TimeoutExpired:
             raise ObservationError("PROBE_TIMEOUT") from None
         finally:
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+            # A kit helper can time out internally and leave descendants even
+            # after the CLI returns valid JSON. Each query has its own session.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
     # Both status commands return 1 during normal synchronization.
     require(code in (0, 1) and data, "PROBE_FAILED")
     report = parse(data)
@@ -143,21 +160,33 @@ def query(script, env, flag, timeout):
     return report
 
 
-def get_progress(opts, script, env):
-    if opts.progress != "cli":
-        directory = env.parent / "console"
-        require(not directory.is_symlink(), "UNSAFE_SOURCE")
-        try:
-            value = parse(read_file(directory / "node-progress.json", private=True))
-            require(value.get("schema_version") == "usdb-console-monitor:v1", "UNSUPPORTED_VERSION")
-            if value.get("observation_available") is True or partial_timeout(value):
-                age = now_ms() - value["observed_at_ms"]
-                if age <= MAX_AGE_MS or opts.progress == "monitor":
-                    return value
-        except FileNotFoundError:
-            pass
-        require(opts.progress != "monitor", "OBSERVATION_UNAVAILABLE")
-    return query(script, env, "--progress-json", opts.timeout)
+def read_monitor(env, mode):
+    if mode == "cli":
+        return None
+    directory = env.parent / "console"
+    require(not directory.is_symlink(), "UNSAFE_SOURCE")
+    try:
+        value = parse(read_file(directory / "node-progress.json", private=True))
+    except FileNotFoundError:
+        return None
+    require(value.get("schema_version") == "usdb-console-monitor:v1", "UNSUPPORTED_VERSION")
+    if value.get("observation_available") is True or partial_timeout(value):
+        age = now_ms() - value["observed_at_ms"]
+        if age <= MAX_AGE_MS or mode == "monitor":
+            return value
+    return None
+
+
+def get_progress(opts, script, env, status, deadline):
+    # The daemon can complete another sample while lifecycle checks run.
+    progress = read_monitor(env, opts.progress)
+    if progress is not None:
+        return progress, "monitor"
+    require(opts.progress != "monitor", "OBSERVATION_UNAVAILABLE")
+    if "progress" in status:
+        require(isinstance(status["progress"], dict))
+        return status["progress"], "inline"
+    return query(script, env, "--progress-json", deadline - time.monotonic()), "cli"
 
 
 def generation(env):
@@ -205,6 +234,8 @@ def readonly_services(env):
 
 
 def collect(opts):
+    started = time.monotonic()
+    deadline = started + opts.timeout
     script = opts.cli.resolve(strict=True)
     kit = script.parents[len(SCRIPT.parts) - 1]
     require(script == kit / SCRIPT, "UNSAFE_SOURCE")
@@ -216,20 +247,43 @@ def collect(opts):
     identity, first = node_identity(path, network, env)
     before = generation(env)
     pending = before[1] is not None
-    status = query(script, env, "--json", opts.timeout)
+    inline = False
+    if before[0] and not pending and opts.progress != "monitor":
+        cached = read_monitor(env, opts.progress)
+        # A sample about to age out during this call shouldn't cost another CLI probe.
+        inline = cached is None or now_ms() + opts.timeout * 1000 - cached["observed_at_ms"] >= MAX_AGE_MS
+    try:
+        status = query(script, env, "--json", deadline - time.monotonic(), inline=inline)
+    except ObservationError as error:
+        # Only an already bound installation can show monitor-only evidence.
+        # No new binding, lifecycle verdict, disk check or mining inference.
+        if str(error) != "PROBE_TIMEOUT" or pending or first or before[0] is None:
+            raise
+        progress = read_monitor(env, opts.progress)
+        if progress is None:
+            raise
+        # A replaced node.env can describe a different runtime at the same path.
+        # Without lifecycle evidence we cannot compare container generations.
+        require(progress["observed_at_ms"] >= before[0][2] // 1_000_000, "GENERATION_CHANGED")
+        require(generation(env) == before and opts.cli.resolve(strict=True) == script, "GENERATION_CHANGED")
+        elapsed = round((time.monotonic() - started) * 1000)
+        return project(manifest, None, progress, node_id=identity["node_id"], now=now_ms(), mining=opts.mining,
+                       source="monitor", lifecycle_ms=elapsed, duration_ms=elapsed)
+    lifecycle_ms = round((time.monotonic() - started) * 1000)
     overall = status["overall_state"]
     progress = None
     supplemental = not pending and resource_block(status)
-    if supplemental:
-        # Resource validation can stop lifecycle checks before inventory. Supplemental
-        # evidence must not mask the block when the monitor or CLI is unavailable.
+    source = None
+    timed_out = False
+    if supplemental or (not pending and overall in ("STARTING", "READY", "AWAITING_PEERS", "DEGRADED")):
         try:
-            progress = get_progress(opts, script, env)
+            progress, source = get_progress(opts, script, env, status, deadline)
         except ObservationError as error:
-            if str(error) not in ("PROBE_TIMEOUT", "PROBE_FAILED", "OBSERVATION_UNAVAILABLE"):
+            if str(error) == "PROBE_TIMEOUT":
+                timed_out = True
+                source = "cli"
+            elif not supplemental or str(error) not in ("PROBE_FAILED", "OBSERVATION_UNAVAILABLE"):
                 raise
-    elif not pending and overall in ("STARTING", "READY", "AWAITING_PEERS", "DEGRADED"):
-        progress = get_progress(opts, script, env)
     # Only inspect paths after the installed kit has validated its node.env.
     readonly = set()
     if status.get("checks", {}).get("data", {}).get("state") == "ok":
@@ -237,7 +291,9 @@ def collect(opts):
     require(generation(env) == before and opts.cli.resolve(strict=True) == script, "GENERATION_CHANGED")
     require((before[0] is None) == (overall == "UNCONFIGURED") or overall == "BLOCKED",
             "GENERATION_CHANGED")
-    context = dict(node_id=identity["node_id"], now=now_ms(), mining=opts.mining, pending=pending, readonly=readonly)
+    context = dict(node_id=identity["node_id"], now=now_ms(), mining=opts.mining, pending=pending, readonly=readonly,
+                   progress_timeout=timed_out, source=source, lifecycle_ms=lifecycle_ms,
+                   duration_ms=round((time.monotonic() - started) * 1000))
     try:
         value = project(manifest, status, progress, **context)
     except ObservationError as error:
@@ -274,7 +330,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=Path("observations"))
     parser.add_argument("--progress", choices=("auto", "monitor", "cli"), default="auto",
                         help="progress source only; lifecycle always uses status --json")
-    parser.add_argument("--timeout", type=int, default=30, help="seconds per status query (1-50)")
+    parser.add_argument("--timeout", type=int, default=30, help="shared seconds for lifecycle and progress queries (1-50)")
     parser.add_argument("--interval", type=int, default=30, help="seconds between samples (10-90)")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--mining", action="store_true", help="export optional work state")

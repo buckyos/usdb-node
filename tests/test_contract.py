@@ -82,6 +82,22 @@ class TestSnapshot(unittest.TestCase):
         del sample["diagnostic"]
         self.assertFalse(self.validator.is_valid(sample))
 
+    def test_activity_is_closed_and_versioned(self):
+        info = dict(source="monitor", duration_ms=2200, lifecycle_ms=2100,
+                    processes=dict(bitcoin=dict(state="running", health="healthy", restarts=1)),
+                    background=dict(height=832533, target=935000))
+        sample = dict(example("ready"), activity=info)
+        self.assertFalse(self.validator.is_valid(sample))
+        sample["schema_version"] = "usdbnode.snapshot.v3"
+        self.validator.validate(sample)
+        for change in (dict(source="other"), dict(startup="raw"), dict(duration_ms=-1),
+                       dict(processes=dict(bitcoin=dict(state="running", path="private"))),
+                       dict(lifecycle_probe=dict(outcome="ok", duration_ms=1, method="unknown")),
+                       dict(background=dict(height=True, target=0)), dict(timeout_phase="monitor")):
+            self.assertFalse(self.validator.is_valid(dict(sample, activity={**info, **change})))
+        self.assertFalse(self.validator.is_valid(dict(sample, bitcoin_history="unknown")))
+        self.assertFalse(self.validator.is_valid(dict(sample, diagnostic="COLLECTION_TIMEOUT")))
+
     def test_unknown_evidence_cannot_mean_ready(self):
         obj = example("ready")
         for changes in ({"incident": "unknown"}, {"incident": "DEEP_REORG_HALTED"},

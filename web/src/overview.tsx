@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import type { Member, Mining, NodeState, Phase, Service, Snapshot } from './api'
+import { ActivityPanel } from './activity'
 
 const names: Record<Service, string> = {
   bitcoin: 'Bitcoin Core',
@@ -83,7 +84,13 @@ function summary(s: Snapshot): [string, string] {
     ]
   }
   const blocked = s.incident === 'DEEP_REORG_HALTED'
+  if (s.state === 'unknown' && s.activity?.timeout_phase === 'bitcoin' && s.activity.source === 'monitor') {
+    return ['Bitcoin 状态检查超时', '下方高度来自有效期内的独立监控记录。本轮无法确认节点整体就绪或挖矿状态。']
+  }
   if (!blocked && s.diagnostic && s.state !== 'degraded') return diagnostics[s.diagnostic]
+  if (!blocked && s.state === 'starting' && s.activity?.startup) {
+    return ['Bitcoin 正在初始化', 'Core 正在准备链状态，RPC 暂时无法返回高度。请查看下方启动阶段，等待本轮初始化完成。']
+  }
   const btc = s.components.bitcoin
   if (s.state === 'syncing' && btc.state === 'syncing' && btc.current != null &&
       btc.target != null && btc.current < btc.target) {
@@ -257,7 +264,10 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
           </article>
         </section>
       )}
-      {(tab === 'overview' || tab === 'services') && <Services s={s} />}
+      {(tab === 'overview' || tab === 'services') && <>
+        <ActivityPanel s={s} names={names} detailed={tab === 'services'} />
+        <Services s={s} />
+      </>}
       {tab === 'services' && (
         <section className="panel">
           <h2>

@@ -95,6 +95,7 @@ def fetch(record, path, payload=None):
         headers = {"Content-Type": "application/json"}
         if path == "/node/v1/snapshot":
             headers[w.ACCEPT_SNAPSHOT] = w.DIAGNOSTICS
+            headers[w.ACCEPT_ACTIVITY] = w.ACTIVITY
         conn.request(
             "POST" if payload is not None else "GET",
             path,

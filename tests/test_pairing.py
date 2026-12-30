@@ -182,7 +182,7 @@ class Pairing(PairingLab):
         self.assertEqual(data["diagnostic"], "RESOURCE_INVALID")
         self.assertNotIn("mining", data)
         self.assertEqual(data["scopes"], w.READ)
-        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS])
+        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS, w.ACTIVITY])
         original = http.client.HTTPSConnection.request
 
         def legacy(connection, method, path, body, headers):

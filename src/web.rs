@@ -182,10 +182,22 @@ async fn whoami(State(app): State<Shared>, headers: HeaderMap) -> Response {
 }
 
 async fn snapshot(State(app): State<Shared>, headers: HeaderMap) -> Response {
-    use crate::snapshot::{V1, V2};
+    use crate::snapshot::{V1, V2, V3};
     let source = app.source.clone();
     match tokio::task::spawn_blocking(move || source.read()).await {
         Ok(Ok(mut value)) => {
+            if value["schema_version"] == V3
+                && unique(&headers, "x-usdbnode-accept-activity") != Some(V3)
+            {
+                if let Some(fields) = value.as_object_mut() {
+                    fields.remove("activity");
+                }
+                value["schema_version"] = json!(if value.get("diagnostic").is_some() {
+                    V2
+                } else {
+                    V1
+                });
+            }
             if value["schema_version"] == V2
                 && unique(&headers, "x-usdbnode-accept-snapshot") != Some(V2)
             {

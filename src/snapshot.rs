@@ -23,6 +23,8 @@ const MAX_AGE: u64 = 120_000;
 pub(crate) const V1: &str = "usdbnode.snapshot.v1";
 /// Snapshot with a bounded diagnostic code for clients that opt in.
 pub(crate) const V2: &str = "usdbnode.snapshot.v2";
+/// Optional progress and runtime evidence for clients supporting the activity panel.
+pub(crate) const V3: &str = "usdbnode.snapshot.v3";
 
 #[derive(Debug, Copy, Clone)]
 pub(crate) enum Failure {
@@ -151,7 +153,10 @@ impl Source {
         if let Some(code) = value["error"].as_str() {
             return Err(Failure::from_code(code));
         }
-        if value["schema_version"] != V1 && value["schema_version"] != V2 {
+        if value["schema_version"] != V1
+            && value["schema_version"] != V2
+            && value["schema_version"] != V3
+        {
             return Err(Failure::Unsupported);
         }
         if !self.validator.is_valid(&value) {

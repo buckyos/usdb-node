@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "USDBNode authorized read projections v1 and v2",
+  "title": "USDBNode authorized read projections v1 through v3",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -19,7 +19,54 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2"]
+      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2", "usdbnode.snapshot.v3"]
+    },
+    "activity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source", "lifecycle_ms", "duration_ms", "processes"],
+      "properties": {
+        "source": {"enum": ["monitor", "inline", "cli"]},
+        "timeout_phase": {"enum": ["monitor", "progress", "lifecycle", "budget", "bitcoin"]},
+        "lifecycle_ms": {"$ref": "#/$defs/count"},
+        "duration_ms": {"$ref": "#/$defs/count"},
+        "monitor_ms": {"$ref": "#/$defs/count"},
+        "lifecycle_probe": {"$ref": "#/$defs/probe"},
+        "progress_probe": {"$ref": "#/$defs/probe"},
+        "processes": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "bitcoin": {"$ref": "#/$defs/process"},
+            "balance_history": {"$ref": "#/$defs/process"},
+            "usdb_indexer": {"$ref": "#/$defs/process"},
+            "usdb_chain": {"$ref": "#/$defs/process"}
+          }
+        },
+        "startup": {"enum": ["starting", "loading_block_index", "loading_wallet", "validating_snapshot",
+                             "reinitializing_chainstate", "verifying_blocks"]},
+        "startup_percent": {"type": "integer", "minimum": 0, "maximum": 100},
+        "startup_secs": {"$ref": "#/$defs/count"},
+        "snapshot": {"enum": ["downloading", "download_retry", "verifying_file", "waiting_for_core", "waiting_for_headers",
+                              "waiting_for_rpc", "core_reading", "core_flushing_cache", "core_flushing",
+                              "core_loading", "core_verifying", "core_activating", "file_verified", "file_published"]},
+        "snapshot_progress": {
+          "type": "object", "additionalProperties": false, "required": ["current", "target", "unit"],
+          "properties": {
+            "current": {"$ref": "#/$defs/count"},
+            "target": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+            "unit": {"enum": ["bytes", "utxos"]}
+          }
+        },
+        "bootstrap": {"enum": ["importing", "verifying", "replaying", "waiting_for_blocks"]},
+        "imported": {"$ref": "#/$defs/count"},
+        "background": {
+          "type": "object", "additionalProperties": false,
+          "required": ["height", "target"],
+          "properties": {
+            "height": {"$ref": "#/$defs/count"},
+            "target": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+          }
+        }
+      }
     },
     "diagnostic": {
       "enum": [
@@ -199,11 +246,27 @@
   },
   "allOf": [
     {
-      "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v1"}}},
-      "then": {"not": {"required": ["diagnostic"]}},
-      "else": {
-        "required": ["diagnostic"],
+      "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v3"}}},
+      "then": {"required": ["activity"]},
+      "else": {"not": {"required": ["activity"]}}
+    },
+    {
+      "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v2"}}},
+      "then": {"required": ["diagnostic"]}
+    },
+    {
+      "if": {"required": ["activity"], "properties": {"activity": {"required": ["background"]}}},
+      "then": {"properties": {"bitcoin_history": {"const": "validating"}}}
+    },
+    {
+      "if": {"required": ["activity"], "properties": {"activity": {"required": ["timeout_phase"]}}},
+      "then": {"properties": {"state": {"enum": ["unknown", "degraded", "blocked"]}}}
+    },
+    {
+      "if": {"required": ["diagnostic"]},
+      "then": {
         "properties": {
+          "schema_version": {"enum": ["usdbnode.snapshot.v2", "usdbnode.snapshot.v3"]},
           "incident": {"enum": ["clear", "unknown"]},
           "mining": {
             "properties": {
@@ -412,6 +475,25 @@
     }
   ],
   "$defs": {
+    "count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "process": {
+      "type": "object", "additionalProperties": false, "required": ["state"],
+      "properties": {
+        "state": {"enum": ["running", "created", "restarting", "exited", "dead", "paused", "removing"]},
+        "health": {"enum": ["healthy", "starting", "unhealthy"]},
+        "uptime_secs": {"$ref": "#/$defs/count"},
+        "restarts": {"$ref": "#/$defs/count"}
+      }
+    },
+    "probe": {
+      "type": "object", "additionalProperties": false, "required": ["duration_ms", "outcome"],
+      "properties": {
+        "duration_ms": {"$ref": "#/$defs/count"},
+        "outcome": {"enum": ["ok", "timeout", "failed", "not_ready"]},
+        "method": {"enum": ["getblockchaininfo", "getnetworkinfo", "getchainstates", "getblockhash", "getblockheader", "getindexinfo"]},
+        "method_ms": {"$ref": "#/$defs/count"}
+      }
+    },
     "component": {
       "type": "object",
       "additionalProperties": false,

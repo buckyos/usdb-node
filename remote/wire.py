@@ -21,7 +21,9 @@ POLL = 5
 LIFETIME = 30 * 86400
 VERSION = "usdbnode.snapshot.v1"
 DIAGNOSTICS = "usdbnode.snapshot.v2"
+ACTIVITY = "usdbnode.snapshot.v3"
 ACCEPT_SNAPSHOT = "X-USDBNode-Accept-Snapshot"
+ACCEPT_ACTIVITY = "X-USDBNode-Accept-Activity"
 READ = ["node.read"]
 MINING = [*READ, "mining.read"]
 SCHEMA = json.loads(
@@ -174,7 +176,7 @@ valid_snapshot = validator(SCHEMA)
 
 def snapshot_check(data):
     require(
-        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS),
+        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS, ACTIVITY),
         "UNSUPPORTED_VERSION",
         502,
     )
@@ -186,8 +188,13 @@ def snapshot_check(data):
     require(current - observed <= 120000, "OBSERVATION_STALE", 503)
 
 
-def negotiate(data, accepted):
-    """Expose a validated diagnostic only to clients that explicitly accept v2."""
+def negotiate(data, accepted, activity=None):
+    """Keep the v2 request intact for readers that predate activity negotiation."""
+    if data["schema_version"] == ACTIVITY:
+        if activity == ACTIVITY:
+            return data
+        data = dict(data, schema_version=DIAGNOSTICS if "diagnostic" in data else VERSION)
+        del data["activity"]
     if data["schema_version"] == DIAGNOSTICS and accepted != DIAGNOSTICS:
         data = dict(data, schema_version=VERSION)
         del data["diagnostic"]
