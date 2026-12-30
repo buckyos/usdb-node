@@ -17,6 +17,13 @@ MANIFEST = dict(schema_version="usdb-release-manifest:v8", release_id=RELEASE, n
 PRIVATE = "SYNTHETIC_DATA_MUST_STAY_PRIVATE"
 
 
+def recovery(**values):
+    return dict(dict(reason="RESOURCE_REBUDGET_REQUIRED", action="stop_then_up",
+                     recorded_bytes=21999050752, current_bytes=17259466752, controller="failed",
+                     active_services=["btc-node", "balance-history", "usdb-indexer", "usdb-chain",
+                                      "usdb-control-plane"]), **values)
+
+
 def iso(ms):
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).isoformat()
 

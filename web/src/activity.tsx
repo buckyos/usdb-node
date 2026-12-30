@@ -80,7 +80,7 @@ export function ActivityPanel({ s, names, detailed }: {
   const a = s.activity
   const bg = s.bitcoin_history === 'validating'
   const busy = s.state !== 'ready' || bg || a?.startup || a?.snapshot || a?.bootstrap
-  if (!a && !bg && !s.diagnostic) return null
+  if (!a && !bg && (!s.diagnostic || s.recovery)) return null
   if (!detailed && (!busy || ['stopped', 'not_running', 'unconfigured', 'activation_required'].includes(s.state))) return null
   const delayed = !!a?.timeout_phase || [a?.lifecycle_probe, a?.progress_probe].some(p => p?.outcome === 'timeout')
     || s.diagnostic?.endsWith('TIMEOUT')

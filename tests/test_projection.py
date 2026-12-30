@@ -197,6 +197,32 @@ class ProjectionTests(unittest.TestCase):
         self.progress.update(overall_state="FAILED")
         self.assertEqual(self.output(**opts)["state"], "degraded")
 
+    def test_resource_recovery_requires_verified_lifecycle_and_retains_progress(self):
+        self.status.update(overall_state="BLOCKED")
+        raw = dict(reason="RESOURCE_REBUDGET_REQUIRED", recorded_bytes=21999050752,
+                   current_bytes=17259466752, action="stop_then_up", active_services=["btc-node", "usdb-chain"],
+                   guidance=PRIVATE)
+        self.status["checks"].update(data={"state":"ok"}, resources=dict(state="invalid", recovery=raw),
+                                     controller=dict(runtime_state="failed", summary=PRIVATE))
+        value = self.output(source="monitor", lifecycle_ms=150, duration_ms=175, mining=True)
+        self.assertEqual(value["schema_version"], "usdbnode.snapshot.v4")
+        self.assertEqual(value["state"], "blocked")
+        self.assertEqual(value["recovery"]["controller"], "failed")
+        self.assertEqual(value["recovery"]["active_services"], ["btc-node", "usdb-chain"])
+        self.assertEqual(value["components"]["usdb_chain"]["current"], 154516)
+        self.assertEqual(value["mining"]["state"], "UNKNOWN")
+        self.assertNotIn(PRIVATE, json.dumps(value))
+        for opts in (dict(pending=True), dict(readonly={"usdb_chain"})):
+            self.assertNotIn("recovery", self.output(**opts))
+        for key, bad in (("reason", PRIVATE), ("current_bytes", True), ("action", "up"),
+                         ("active_services", [PRIVATE]), ("active_services", [])):
+            with patch.dict(raw, {key: bad}):
+                self.assertNotIn("recovery", self.output())
+        self.progress = None
+        self.assertEqual(self.output()["recovery"]["action"], "stop_then_up")
+        self.status["observations"]["incidents"]["events"] = [{"code": "DEEP_REORG_HALTED"}]
+        self.assertNotIn("recovery", self.output())
+
     def test_resource_diagnostic_never_supersedes_incidents_or_a_pending_upgrade(self):
         self.status.update(overall_state="BLOCKED")
         self.status["checks"].update(data={"state":"ok"}, resources=dict(state="invalid", summary=PRIVATE))

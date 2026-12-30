@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import type { Member, Mining, NodeState, Phase, Service, Snapshot } from './api'
 import { ActivityPanel } from './activity'
+import { recoverySummary, RecoveryPanel } from './recovery'
 
 const names: Record<Service, string> = {
   bitcoin: 'Bitcoin Core',
@@ -87,6 +88,7 @@ function summary(s: Snapshot): [string, string] {
   if (s.state === 'unknown' && s.activity?.timeout_phase === 'bitcoin' && s.activity.source === 'monitor') {
     return ['Bitcoin 状态检查超时', '下方高度来自有效期内的独立监控记录。本轮无法确认节点整体就绪或挖矿状态。']
   }
+  if (!blocked && s.recovery) return recoverySummary(s.recovery)
   if (!blocked && s.diagnostic && s.state !== 'degraded') return diagnostics[s.diagnostic]
   if (!blocked && s.state === 'starting' && s.activity?.startup) {
     return ['Bitcoin 正在初始化', 'Core 正在准备链状态，RPC 暂时无法返回高度。请查看下方启动阶段，等待本轮初始化完成。']
@@ -264,6 +266,7 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
           </article>
         </section>
       )}
+      {s.recovery && (tab === 'overview' || tab === 'maintenance') && <RecoveryPanel r={s.recovery} />}
       {(tab === 'overview' || tab === 'services') && <>
         <ActivityPanel s={s} names={names} detailed={tab === 'services'} />
         <Services s={s} />
@@ -323,7 +326,7 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
               ['管理实例', s.node_id],
               ['节点工具包', s.kit_release],
               ['运行状态', s.state],
-              ...(s.diagnostic ? [['采集诊断', diagnostics[s.diagnostic][0]] as [string, string]] : []),
+              ...(s.diagnostic ? [['采集诊断', s.recovery ? title : diagnostics[s.diagnostic][0]] as [string, string]] : []),
               [
                 '阻断事件',
                 s.incident === 'clear'

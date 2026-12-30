@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "USDBNode authorized read projections v1 through v3",
+  "title": "USDBNode authorized read projections v1 through v4",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -19,7 +19,34 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2", "usdbnode.snapshot.v3"]
+      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4"]
+    },
+    "recovery": {
+      "type": "object", "additionalProperties": false,
+      "required": ["reason", "action", "recorded_bytes", "current_bytes", "controller"],
+      "properties": {
+        "reason": {"enum": ["RESOURCE_REBUDGET_REQUIRED", "RESOURCE_TRANSITION_PENDING",
+                            "RESOURCE_CAPACITY_INSUFFICIENT", "RESOURCE_PLAN_INVALID", "RESOURCE_INVENTORY_UNAVAILABLE"]},
+        "action": {"enum": ["stop_then_up", "up", "review"]},
+        "recorded_bytes": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "current_bytes": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "controller": {"enum": ["active", "inactive", "failed", "activating", "deactivating", "unknown"]},
+        "active_services": {
+          "type": "array", "uniqueItems": true, "maxItems": 11,
+          "items": {"enum": ["btc-node", "balance-history", "usdb-indexer", "usdb-chain", "usdb-control-plane",
+                             "ord-server", "btc-snapshot-bootstrap", "snapshot-loader", "script-registry-installer",
+                             "usdb-chain-init", "paired-checkpoint-recovery"]}
+        }
+      },
+      "if": {"properties": {"reason": {"const": "RESOURCE_REBUDGET_REQUIRED"}}},
+      "then": {
+        "required": ["active_services"],
+        "properties": {"current_bytes": {"minimum": 16000000000}},
+        "if": {"properties": {"active_services": {"minItems": 1}}},
+        "then": {"properties": {"action": {"const": "stop_then_up"}}},
+        "else": {"properties": {"action": {"const": "up"}}}
+      },
+      "else": {"properties": {"action": {"const": "review"}}}
     },
     "activity": {
       "type": "object", "additionalProperties": false,
@@ -248,7 +275,23 @@
     {
       "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v3"}}},
       "then": {"required": ["activity"]},
-      "else": {"not": {"required": ["activity"]}}
+      "else": {
+        "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v4"}}},
+        "then": {"required": ["diagnostic", "recovery"], "properties": {
+          "diagnostic": {"enum": ["RESOURCE_INVALID", "RESOURCE_UNAVAILABLE"]},
+          "state": {"const": "blocked"}
+        }},
+        "else": {"not": {"required": ["activity"]}}
+      }
+    },
+    {
+      "if": {"required": ["recovery"]},
+      "then": {
+        "properties": {"schema_version": {"const": "usdbnode.snapshot.v4"}},
+        "if": {"properties": {"recovery": {"properties": {"reason": {"const": "RESOURCE_INVENTORY_UNAVAILABLE"}}}}},
+        "then": {"properties": {"diagnostic": {"const": "RESOURCE_UNAVAILABLE"}}},
+        "else": {"properties": {"diagnostic": {"const": "RESOURCE_INVALID"}}}
+      }
     },
     {
       "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v2"}}},
@@ -266,7 +309,7 @@
       "if": {"required": ["diagnostic"]},
       "then": {
         "properties": {
-          "schema_version": {"enum": ["usdbnode.snapshot.v2", "usdbnode.snapshot.v3"]},
+          "schema_version": {"enum": ["usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4"]},
           "incident": {"enum": ["clear", "unknown"]},
           "mining": {
             "properties": {

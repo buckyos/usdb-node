@@ -7,6 +7,7 @@ import os
 import unittest
 from unittest.mock import patch
 
+from common.evidence import recovery
 from common.pairing import PairingLab, USER, LOOPBACK, client, reader, w
 
 
@@ -182,11 +183,19 @@ class Pairing(PairingLab):
         self.assertEqual(data["diagnostic"], "RESOURCE_INVALID")
         self.assertNotIn("mining", data)
         self.assertEqual(data["scopes"], w.READ)
-        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS, w.ACTIVITY])
+        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY])
+        self.data.update(schema_version=w.RECOVERY, recovery=recovery())
+        self.write()
+        full = self.client.snapshot(row)
+        self.assertEqual(full["recovery"], recovery())
+        self.assertNotIn("mining", full)
+        with self.assertRaisesRegex(w.Fault, "INVALID_OBSERVATION"):
+            w.snapshot_check(dict(full, recovery=recovery(current_bytes=24000000000)))
         original = http.client.HTTPSConnection.request
 
         def legacy(connection, method, path, body, headers):
             headers.pop(w.ACCEPT_SNAPSHOT)
+            headers.pop(w.ACCEPT_RECOVERY)
             return original(connection, method, path, body, headers)
 
         with patch.object(http.client.HTTPSConnection, "request", legacy):

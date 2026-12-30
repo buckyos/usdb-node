@@ -4,6 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
+from common.evidence import recovery
 from jsonschema import Draft202012Validator
 
 
@@ -81,6 +82,19 @@ class TestSnapshot(unittest.TestCase):
         self.validator.validate(sample)
         del sample["diagnostic"]
         self.assertFalse(self.validator.is_valid(sample))
+
+    def test_recovery_requires_verified_inventory_and_action(self):
+        sample = dict(example("ready"), schema_version="usdbnode.snapshot.v4", recovery=recovery(),
+                      state="blocked", diagnostic="RESOURCE_INVALID")
+        self.validator.validate(sample)
+        self.validator.validate(dict(sample, recovery=recovery(action="up", active_services=[])))
+        for change in (dict(state="ready"), dict(schema_version="usdbnode.snapshot.v3"),
+                       dict(incident="DATA_READ_ONLY"), dict(diagnostic="RESOURCE_UNAVAILABLE")):
+            self.assertFalse(self.validator.is_valid(dict(sample, **change)))
+        for change in (dict(action="up"), dict(active_services=[]), dict(active_services=["private"]),
+                       dict(current_bytes=15000000000), dict(reason="RESOURCE_PLAN_INVALID"),
+                       dict(command="private")):
+            self.assertFalse(self.validator.is_valid(dict(sample, recovery=recovery(**change))))
 
     def test_activity_is_closed_and_versioned(self):
         info = dict(source="monitor", duration_ms=2200, lifecycle_ms=2100,

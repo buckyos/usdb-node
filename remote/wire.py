@@ -22,6 +22,8 @@ LIFETIME = 30 * 86400
 VERSION = "usdbnode.snapshot.v1"
 DIAGNOSTICS = "usdbnode.snapshot.v2"
 ACTIVITY = "usdbnode.snapshot.v3"
+RECOVERY = "usdbnode.snapshot.v4"
+ACCEPT_RECOVERY = "X-USDBNode-Accept-Recovery"
 ACCEPT_SNAPSHOT = "X-USDBNode-Accept-Snapshot"
 ACCEPT_ACTIVITY = "X-USDBNode-Accept-Activity"
 READ = ["node.read"]
@@ -176,11 +178,15 @@ valid_snapshot = validator(SCHEMA)
 
 def snapshot_check(data):
     require(
-        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS, ACTIVITY),
+        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS, ACTIVITY, RECOVERY),
         "UNSUPPORTED_VERSION",
         502,
     )
     require(valid_snapshot(data), "INVALID_OBSERVATION", 502)
+    # JSON Schema bounds each number, but cannot compare two properties.
+    info = data.get("recovery")
+    if info and info["reason"] == "RESOURCE_REBUDGET_REQUIRED":
+        require(info["current_bytes"] < info["recorded_bytes"], "INVALID_OBSERVATION", 502)
     observed = data["observed_at_ms"]
     published = data["served_at_ms"]
     current = time.time_ns() // 1_000_000
@@ -188,8 +194,13 @@ def snapshot_check(data):
     require(current - observed <= 120000, "OBSERVATION_STALE", 503)
 
 
-def negotiate(data, accepted, activity=None):
+def negotiate(data, accepted, activity=None, recovery=None):
     """Keep the v2 request intact for readers that predate activity negotiation."""
+    if data["schema_version"] == RECOVERY:
+        if recovery == RECOVERY:
+            return data
+        data = dict(data, schema_version=ACTIVITY if "activity" in data else DIAGNOSTICS)
+        del data["recovery"]
     if data["schema_version"] == ACTIVITY:
         if activity == ACTIVITY:
             return data

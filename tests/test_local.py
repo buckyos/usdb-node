@@ -11,7 +11,7 @@ import tempfile
 import time
 import unittest
 
-from common.evidence import ROOT, PRIVATE, fixture_kit
+from common.evidence import ROOT, PRIVATE, fixture_kit, recovery
 
 try:
     from playwright.sync_api import sync_playwright
@@ -147,6 +147,15 @@ class LocalTests(unittest.TestCase):
         self.login()
         sample = json.loads(self.file.read_text())
         self.assertEqual(sample["schema_version"], "usdbnode.snapshot.v3")
+        full = dict(sample, schema_version="usdbnode.snapshot.v4", state="blocked",
+                    diagnostic="RESOURCE_INVALID", recovery=recovery())
+        self.file.write_text(json.dumps(dict(full, recovery=recovery(current_bytes=24000000000))))
+        self.http("GET", SNAPSHOT, 502)
+        self.file.write_text(json.dumps(full))
+        _, text = self.http("GET", SNAPSHOT, 200, **{"X-USDBNode-Accept-Recovery": "usdbnode.snapshot.v4"})
+        self.assertEqual(json.loads(text)["recovery"], recovery())
+        _, text = self.http("GET", SNAPSHOT, 200)
+        self.assertNotIn("recovery", json.loads(text))
         _, text = self.http("GET", SNAPSHOT, 200, **{"X-USDBNode-Accept-Activity": "usdbnode.snapshot.v3"})
         self.assertEqual(json.loads(text)["activity"], sample.pop("activity"))
         sample.update(schema_version="usdbnode.snapshot.v2", state="blocked", diagnostic="RESOURCE_INVALID")
@@ -210,11 +219,29 @@ class LocalTests(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             self.assertEqual(self.calls.read_text().splitlines(), ["--json", "--progress-json"])
             sample = json.loads(self.file.read_text())
+            full = dict(sample, schema_version="usdbnode.snapshot.v4", recovery=recovery(),
+                        diagnostic="RESOURCE_INVALID", state="blocked")
+            if "mining" in full:
+                full["mining"] = dict(full["mining"], state="UNKNOWN", work_available=None)
+            self.file.write_text(json.dumps(full))
+            page.get_by_role("button", name="刷新").click()
+            page.get_by_text("内存缩减，需重新分配资源", exact=True).wait_for()
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.get_by_role("button", name="维护", exact=True).click()
+            page.get_by_text("usdb-node down", exact=True).wait_for()
+            page.get_by_role("button", name="概览", exact=True).click()
+            full["recovery"] = recovery(reason="RESOURCE_CAPACITY_INSUFFICIENT", action="review",
+                                        current_bytes=14000000000)
+            self.file.write_text(json.dumps(full))
+            page.get_by_role("button", name="刷新").click()
+            page.get_by_text("有效内存不足", exact=True).wait_for()
+            self.assertNotIn("usdb-node down", page.inner_text("body"))
             sample.update(state="syncing")
             sample["components"]["bitcoin"].update(state="syncing", current=967960)
             self.file.write_text(json.dumps(sample))
             page.get_by_role("button", name="刷新").click()
             page.get_by_text("Bitcoin 正在同步").wait_for()
+            self.assertFalse(page.locator(".recovery").is_visible())
             page.get_by_text("距离已知链头还差 1 个区块", exact=False).wait_for()
             sample.pop("activity")
             sample.update(state="unknown", schema_version="usdbnode.snapshot.v2", bitcoin_history="unknown")

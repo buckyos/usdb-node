@@ -139,7 +139,7 @@ class App(w.Handler):
         if route.endswith("/snapshot"):
             # Do not release a slow read if the owner session has since expired.
             self.session()
-            return response[0], w.negotiate(response[1], self.single(w.ACCEPT_SNAPSHOT), self.single(w.ACCEPT_ACTIVITY))
+            return response[0], w.negotiate(response[1], self.single(w.ACCEPT_SNAPSHOT), self.single(w.ACCEPT_ACTIVITY), self.single(w.ACCEPT_RECOVERY))
         return response
 
 

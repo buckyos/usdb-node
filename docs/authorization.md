@@ -43,7 +43,7 @@ created_at, approved_at, expires_at, revoked_at, status
 
 | 范围 | 允许内容 | 首版 |
 | --- | --- | --- |
-| `node.read` | 单节点状态、同步、组件、网络身份、版本和脱敏故障类别 | 必选，只能访问已批准节点 |
+| `node.read` | 单节点状态、同步、组件、网络身份、版本和脱敏故障类别。资源阻断时含预算容量、有效内存、控制器状态和固定的活动服务名 | 必选，只能访问已批准节点 |
 | `mining.read` | 当前工作状态 | 可选，须与 node.read 同时授予。无此权限完全省略 mining |
 | `events.read`、`rewards.read` | 事件摘要、本机出块和收入 | 后续独立申请 |
 | `node.operate`、`node.upgrade`、`mining.operate` | 对应操作的计划和确认 | 后续分开开放，不由只读自动继承 |

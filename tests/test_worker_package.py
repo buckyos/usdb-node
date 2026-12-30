@@ -98,6 +98,15 @@ for raw in json.load(sys.stdin):
         assert wire.negotiate(rich, wire.DIAGNOSTICS) == new
         assert wire.negotiate(rich, wire.DIAGNOSTICS, wire.ACTIVITY) == rich
         assert wire.valid_snapshot(wire.negotiate(rich, ""))
+        full = dict(rich, schema_version=wire.RECOVERY, recovery=dict(reason="RESOURCE_REBUDGET_REQUIRED",
+                    action="stop_then_up", recorded_bytes=21999050752, current_bytes=17259466752,
+                    controller="failed", active_services=["btc-node"]))
+        assert wire.valid_snapshot(full)
+        assert wire.negotiate(full, wire.DIAGNOSTICS, wire.ACTIVITY, wire.RECOVERY) == full
+        assert wire.negotiate(full, wire.DIAGNOSTICS, wire.ACTIVITY) == rich
+        assert wire.negotiate(full, wire.DIAGNOSTICS) == new
+        assert wire.negotiate(full, "") == wire.negotiate(new, "")
+        assert not wire.valid_snapshot(dict(full, recovery=dict(full["recovery"], action="up")))
         rich["activity"]["processes"]["bitcoin"] = dict(state="running", secret="untrusted")
         assert not wire.valid_snapshot(rich)
     raw["components"]["bitcoin"]["private_field"]="must never pass"

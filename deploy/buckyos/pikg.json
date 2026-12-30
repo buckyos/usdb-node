@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "output_dir": "../dapp_dist",
-  "pikg_file": "usdbnode-0.2.5.pikg",
+  "pikg_file": "usdbnode-0.2.6.pikg",
   "sub_pkgs": {
     "script": {
       "required": true,

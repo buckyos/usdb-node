@@ -96,6 +96,7 @@ def fetch(record, path, payload=None):
         if path == "/node/v1/snapshot":
             headers[w.ACCEPT_SNAPSHOT] = w.DIAGNOSTICS
             headers[w.ACCEPT_ACTIVITY] = w.ACTIVITY
+            headers[w.ACCEPT_RECOVERY] = w.RECOVERY
         conn.request(
             "POST" if payload is not None else "GET",
             path,

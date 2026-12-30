@@ -10,6 +10,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
+from common.evidence import recovery
 from common.pairing import PairingLab, ROOT, USER, client, w
 import lan
 import main as app
@@ -580,6 +581,19 @@ class AppTest(unittest.TestCase):
                     page.screenshot(
                         path=folder / "resource-blocked.png", full_page=True
                     )
+                fixture.data.update(schema_version=w.RECOVERY, recovery=recovery())
+                fixture.write()
+                page.get_by_role("button", name="刷新").click()
+                page.get_by_text("内存缩减，需重新分配资源", exact=True).wait_for()
+                page.get_by_text("154,516", exact=True).first.wait_for()
+                self.assertIn("17.26 GB", page.inner_text("body"))
+                self.assertIn("-21.5%", page.inner_text("body"))
+                for width, suffix in ((320, "-small"), (1280, "")):
+                    page.set_viewport_size(dict(width=width, height=1000))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    if screenshots:
+                        page.screenshot(path=folder / f"resource-rebudget{suffix}.png", full_page=True)
+                page.set_viewport_size(dict(width=390, height=800))
                 page.evaluate("window.dispatchEvent(new Event('blur'))")
                 page.get_by_text("已隐藏节点信息", exact=False).wait_for()
                 fixture.node.admin(dict(action="revoke", id=view["claim_id"]))
@@ -589,6 +603,8 @@ class AppTest(unittest.TestCase):
                 # A separately provisioned HTTP origin uses the same verified
                 # Desktop session but never asks for a pairing invitation.
                 sample = self.provision_http()
+                sample.update(schema_version=w.RECOVERY, state="blocked", diagnostic="RESOURCE_INVALID",
+                              recovery=recovery(action="up", active_services=[]))
                 page.reload()
                 page.locator(".connection").filter(has_text="需要登录票据").click()
                 page.locator("#ticket").wait_for()
@@ -613,7 +629,9 @@ class AppTest(unittest.TestCase):
                 with patch.object(lan, "exchange", side_effect=[session, sample, None]):
                     page.locator("#ticket").fill(ticket)
                     page.get_by_role("button", name="查看节点状态").click()
-                    page.locator(".hero").wait_for()
+                    page.get_by_text("内存预算待更新", exact=True).wait_for()
+                    self.assertNotIn("usdb-node down", page.inner_text("body"))
+                    self.assertIn("usdb-node up", page.inner_text("body"))
                     self.assertFalse(
                         page.evaluate(
                             "values => values.some(v => [location.href, JSON.stringify(sessionStorage), "

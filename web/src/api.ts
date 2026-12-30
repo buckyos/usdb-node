@@ -62,6 +62,15 @@ export type ActivityReport = {
 
 export interface Snapshot {
   activity?: ActivityReport
+  recovery?: {
+    reason: 'RESOURCE_REBUDGET_REQUIRED' | 'RESOURCE_TRANSITION_PENDING' |
+      'RESOURCE_CAPACITY_INSUFFICIENT' | 'RESOURCE_PLAN_INVALID' | 'RESOURCE_INVENTORY_UNAVAILABLE'
+    action: 'stop_then_up' | 'up' | 'review'
+    recorded_bytes: number
+    current_bytes: number
+    active_services?: string[]
+    controller: 'active' | 'inactive' | 'failed' | 'activating' | 'deactivating' | 'unknown'
+  }
   diagnostic?:
     | 'RESOURCE_INVALID'
     | 'RESOURCE_UNAVAILABLE'
@@ -109,6 +118,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   if (path.endsWith('/snapshot')) {
     headers.set('X-USDBNode-Accept-Snapshot', 'usdbnode.snapshot.v2')
     headers.set('X-USDBNode-Accept-Activity', 'usdbnode.snapshot.v3')
+    headers.set('X-USDBNode-Accept-Recovery', 'usdbnode.snapshot.v4')
   }
   if (init.body) headers.set('Content-Type', 'application/json')
   const proof = sessionStorage.getItem(key)
@@ -148,7 +158,7 @@ export async function observe(signal: AbortSignal) {
   const response = await request<Snapshot>('connections/local/snapshot', {
     signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
   })
-  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2', 'usdbnode.snapshot.v3'].includes(response.schema_version))
+  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2', 'usdbnode.snapshot.v3', 'usdbnode.snapshot.v4'].includes(response.schema_version))
     throw new RequestError('UNSUPPORTED_VERSION')
   if (
     response.served_at_ms < response.observed_at_ms ||

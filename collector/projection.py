@@ -143,6 +143,44 @@ def resource_block(status):
             checks.get("resources", {}).get("state"))
 
 
+# Service labels only. Never expose arbitrary Compose names, IDs, CLI text or host paths.
+RESOURCE_SERVICES = ("btc-node", "balance-history", "usdb-indexer", "usdb-chain", "usdb-control-plane",
+                     "ord-server", "btc-snapshot-bootstrap", "snapshot-loader", "script-registry-installer",
+                     "usdb-chain-init", "paired-checkpoint-recovery")
+
+
+def resource_recovery(checks, diagnostic):
+    """Only the current lifecycle check may prescribe a restart, never a cached monitor."""
+    info = checks.get("resources", {}).get("recovery")
+    if not isinstance(info, dict):
+        return None
+    reason = info.get("reason")
+    if reason not in ("RESOURCE_REBUDGET_REQUIRED", "RESOURCE_TRANSITION_PENDING",
+                      "RESOURCE_CAPACITY_INSUFFICIENT", "RESOURCE_PLAN_INVALID", "RESOURCE_INVENTORY_UNAVAILABLE"):
+        return None
+    if (reason == "RESOURCE_INVENTORY_UNAVAILABLE") != (diagnostic == "RESOURCE_UNAVAILABLE"):
+        return None
+    old, current = number(info.get("recorded_bytes")), number(info.get("current_bytes"))
+    if not old or not current:
+        return None
+    controller = checks.get("controller", {}).get("runtime_state")
+    if controller not in ("active", "inactive", "failed", "activating", "deactivating"):
+        controller = "unknown"
+    result = dict(reason=reason, recorded_bytes=old, current_bytes=current, controller=controller)
+    active = info.get("active_services")
+    if active is not None:
+        if (not isinstance(active, list) or len(active) > len(RESOURCE_SERVICES)
+                or any(name not in RESOURCE_SERVICES for name in active) or len(set(active)) != len(active)):
+            return None
+        result["active_services"] = active
+    action = "review"
+    if reason == "RESOURCE_REBUDGET_REQUIRED":
+        if active is None or current >= old or current < 16_000_000_000:
+            return None
+        action = "stop_then_up" if active else "up"
+    return dict(result, action=action) if action == info.get("action") else None
+
+
 def partial_timeout(progress):
     """Only a fresh, explicitly incomplete monitor sample can contribute partial evidence."""
     return (progress.get("schema_version") == "usdb-console-monitor:v1"
@@ -422,6 +460,10 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
     if source and (progress or progress_timeout):
         result.update(schema_version="usdbnode.snapshot.v3", activity=activity(
             status, progress, history, source, lifecycle_ms, duration_ms, timeout_phase))
+    if diagnostic in ("RESOURCE_INVALID", "RESOURCE_UNAVAILABLE"):
+        recovery = resource_recovery(checks, diagnostic)
+        if recovery:
+            result.update(schema_version="usdbnode.snapshot.v4", recovery=recovery)
     if mining:
         result["scopes"].append("mining.read")
         source = checks.get("mining", {})
