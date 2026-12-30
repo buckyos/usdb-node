@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Cable, ChevronLeft, Fingerprint, Link2, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Cable, ChevronLeft, CircleAlert, Clock3, Fingerprint, Link2, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
 import { forget, request, RequestError, type Snapshot } from './api'
 import { date, Overview, tabs, type Tab } from './overview'
 import './style.css'
@@ -19,7 +19,13 @@ type Connection = {
   fingerprint: string
   key_sha256: string
   expires_at: number
+  last_contact?: number
 }
+// Start revalidation while the previous read is still valid. Neither a slow
+// request nor repeated clicks may extend its independent display deadline.
+const displayLimit = 15_000
+const refreshLead = 3_000
+const snapshotLifetime = 120_000
 const stages = {
   locked: '需要登录票据',
   pending: '等待节点批准',
@@ -48,9 +54,9 @@ const issues: Record<string, string> = {
   BINDING_MISMATCH: '节点或网络身份发生变化，已停止展示。请在节点核对。',
   TLS_FAILED: '节点证书验证失败，请核对私网端点、证书及系统时间。',
   CA_MISMATCH: '节点证书与指纹不符，已阻止连接。',
-  OBSERVATION_UNAVAILABLE: '已配对，暂时没有可用观测。请检查采集器。',
+  OBSERVATION_UNAVAILABLE: '暂时没有可用观测，请检查采集器。',
   PROBE_TIMEOUT: '节点状态采集超时，暂时无法读取进度。请检查主机上的 Docker 和 RPC 响应时间。',
-  UNSUPPORTED_VERSION: '快照版本不兼容，请核对采集器、配对服务和应用版本。',
+  UNSUPPORTED_VERSION: '节点没有返回可识别的快照。旧版配对服务也可能在采集超时时返回此错误，请先检查采集器日志，再核对版本。',
   OBSERVATION_STALE: '节点观测已过期。请检查采集器。',
   NODE_OFFLINE: '无法连接节点，请检查 OOD 到节点的私网路由。',
   RATE_LIMITED: '查询过于频繁，请稍后重试。',
@@ -210,6 +216,40 @@ function Ticket({ origin, done }: { origin: string; done: () => void }) {
   )
 }
 
+function ObservationStatus({
+  row, tab, issue, retry,
+}: {
+  row: Connection
+  tab: Tab
+  issue: string
+  retry: () => void
+}) {
+  return (
+    <>
+      <div className="context">
+        <h1>{tabs[tab]}</h1>
+        <span>{row.alias}</span>
+      </div>
+      <section className="panel observation" role={issue ? 'alert' : 'status'}>
+        <h2>
+          {issue ? <CircleAlert /> : <Clock3 />}
+          {issue ? '暂时无法读取节点状态' : '正在读取节点状态…'}
+        </h2>
+        {issue && (
+          <>
+            <p>{issue}</p>
+            <small>
+              {row.last_contact && <>上次联系 {date(row.last_contact * 1000)} · </>}
+              将自动重试
+            </small>
+            <button onClick={retry} className="primary">立即重试</button>
+          </>
+        )}
+      </section>
+    </>
+  )
+}
+
 function Console() {
   const [list, setList] = useState<Connection[]>()
   const [selected, select] = useState('')
@@ -222,6 +262,7 @@ function Console() {
   const [editing, edit] = useState(false)
   const [hidden, hide] = useState(document.hidden)
   const generation = useRef(0)
+  const refresh = useRef<() => void>(() => {})
   const current = list?.find((c) => c.id === selected)
   function change(id: string) {
     generation.current++
@@ -265,20 +306,36 @@ function Console() {
     const id = ++generation.current
     let timer = 0,
       expiry = 0
+    let loading = false
+    function clearRead() {
+      clearTimeout(expiry)
+      show(undefined)
+    }
     async function load() {
+      if (loading || id !== generation.current) return
+      loading = true
+      clearTimeout(timer)
       const start = Date.now()
-      let poll = 15000
+      const startedAt = performance.now()
+      let poll = displayLimit
+      let waitingForApproval = false
+      let readingSnapshot = false
       try {
         const session = await request<{ proof: string; expires_in: number }>('session')
         if (id !== generation.current) return
+        if (sessionStorage.getItem('usdbnode.proof') !== session.proof) {
+          clearRead()
+          setList(undefined)
+        }
         sessionStorage.setItem('usdbnode.proof', session.proof)
         const rows = await request<Connection[]>('connections')
         if (id !== generation.current) return
-        if (selected !== 'new' || !editing) alert('')
         if (selected === 'new') edit(true)
         setList(rows)
         const row = rows.find((c) => c.id === selected)
+        if (row?.status !== 'active') clearRead()
         if (row && waiting(row)) {
+          waitingForApproval = true
           poll = row.interval * 1000
           const progress = await request<Connection>('pairings/' + row.id)
           if (id !== generation.current) return
@@ -288,23 +345,30 @@ function Console() {
             return
           }
         } else if (row?.status === 'active') {
+          readingSnapshot = true
           const value = await request<Snapshot>('connections/' + row.id + '/snapshot')
           if (id !== generation.current) return
-          const remaining =
-            Math.min(
-              start + 15000,
-              start + session.expires_in * 1000,
-              row.expires_at * 1000,
-              start + 120000 - (value.served_at_ms - value.observed_at_ms)
-            ) - Date.now()
+          const lifetime = Math.min(
+            displayLimit,
+            session.expires_in * 1000,
+            row.expires_at * 1000 - start,
+            snapshotLifetime - (value.served_at_ms - value.observed_at_ms)
+          )
+          const remaining = lifetime - Math.max(performance.now() - startedAt, Date.now() - start)
           if (remaining <= 0) throw new RequestError('OBSERVATION_STALE')
+          // Avoid a tight retry loop as a single sample approaches its age limit.
+          poll = Math.max(5_000, lifetime - refreshLead)
           show(value)
           clearTimeout(expiry)
-          expiry = window.setTimeout(() => show(undefined), remaining)
-        } else show(undefined)
+          expiry = window.setTimeout(() => {
+            if (id === generation.current) show(undefined)
+          }, remaining)
+        }
+        // A successful list request alone does not mean the snapshot recovered.
+        if (selected !== 'new') alert('')
       } catch (error) {
         if (id !== generation.current) return
-        show(undefined)
+        clearRead()
         if (
           !(error instanceof RequestError) ||
           [
@@ -320,15 +384,23 @@ function Console() {
           forget()
           setList(undefined)
           edit(false)
+        } else if (readingSnapshot && ['GRANT_INVALID', 'LAN_LOGIN_REQUIRED'].includes(error.code)) {
+          const status = error.code === 'LAN_LOGIN_REQUIRED' ? 'locked' : 'revoked'
+          setList((rows) => rows?.map((row) => row.id === selected ? { ...row, status } : row))
+          ask(undefined)
         }
         alert(message(error))
+      } finally {
+        loading = false
       }
       if (id === generation.current)
-        timer = window.setTimeout(load, Math.max(poll === 15000 ? 1000 : poll, start + poll - Date.now()))
+        timer = window.setTimeout(load, waitingForApproval ? poll : Math.max(1000, startedAt + poll - performance.now()))
     }
+    refresh.current = load
     void load()
     return () => {
       generation.current++
+      refresh.current = () => {}
       clearTimeout(timer)
       clearTimeout(expiry)
     }
@@ -388,7 +460,14 @@ function Console() {
           {paired && (
             <nav aria-label="节点管理">
               {(Object.keys(tabs) as Tab[]).map((t) => (
-                <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => navigate(t)}>
+                <button
+                  key={t}
+                  aria-current={tab === t ? 'page' : undefined}
+                  onClick={() => {
+                    if (t !== tab) ask(undefined)
+                    navigate(t)
+                  }}
+                >
                   {tabs[t]}
                 </button>
               ))}
@@ -396,7 +475,7 @@ function Console() {
           )}
           <span className="mode">{current?.transport === 'http' ? 'HTTP' : 'BuckyOS'} · 只读</span>
           <div className="tools">
-            <button aria-label="刷新" onClick={() => change(selected)}>
+            <button aria-label="刷新" onClick={() => refresh.current()}>
               <RefreshCw />
             </button>
           </div>
@@ -413,7 +492,7 @@ function Console() {
                 我的节点
               </button>
             )}
-            {issue && (
+            {issue && !paired && (
               <p role="alert" className="notice">
                 {issue}
               </p>
@@ -459,7 +538,7 @@ function Console() {
                   data ? (
                     <Overview remote s={data} tab={tab} navigate={navigate} />
                   ) : (
-                    !issue && <p>正在读取节点观测…</p>
+                    <ObservationStatus row={current} tab={tab} issue={issue} retry={() => refresh.current()} />
                   )
                 ) : (
                   <section className="panel pair">
@@ -505,38 +584,40 @@ function Console() {
                     <p>{current.alias} · HTTP 未加密 · 最晚于 {date(current.expires_at * 1000)} 到期</p>
                     <button onClick={signOut}>退出 HTTP 节点</button>
                   </section>
-                ) : <section className="panel binding">
-                  <h2>
-                    <ShieldCheck size={19} />
-                    连接授权
-                  </h2>
-                  <p>
-                    {current.alias} · {stages[current.status]}{' '}
-                    {paired && '· 到期 ' + date(current.expires_at * 1000)}
-                  </p>
-                  {confirm ? (
-                    <>
-                      <p>
-                        {confirm === 'revoke'
-                          ? '撤销后，本实例将无法再读取此节点。'
-                          : '只会删除 App 内的密钥和记录。节点端可能仍有授权，请另行撤销。'}
-                      </p>
+                ) : (!paired || tab === 'maintenance') && (
+                  <section className="panel binding">
+                    <h2>
+                      <ShieldCheck size={19} />
+                      连接授权
+                    </h2>
+                    <p>
+                      {current.alias} · {stages[current.status]}{' '}
+                      {paired && '· 到期 ' + date(current.expires_at * 1000)}
+                    </p>
+                    {confirm ? (
+                      <>
+                        <p>
+                          {confirm === 'revoke'
+                            ? '撤销后，本实例将无法再读取此节点。'
+                            : '只会删除 App 内的密钥和记录。节点端可能仍有授权，请另行撤销。'}
+                        </p>
+                        <div className="tools">
+                          <button className="primary" onClick={remove}>
+                            确认{confirm === 'revoke' ? '撤销' : '移除'}
+                          </button>
+                          <button onClick={() => ask(undefined)}>取消</button>
+                        </div>
+                      </>
+                    ) : (
                       <div className="tools">
-                        <button className="primary" onClick={remove}>
-                          确认{confirm === 'revoke' ? '撤销' : '移除'}
-                        </button>
-                        <button onClick={() => ask(undefined)}>取消</button>
+                        {(paired || current.status === 'approved') && (
+                          <button onClick={() => ask('revoke')}>撤销并断开</button>
+                        )}
+                        <button onClick={() => ask('forget')}>仅从本地移除</button>
                       </div>
-                    </>
-                  ) : (
-                    <div className="tools">
-                      {(paired || current.status === 'approved') && (
-                        <button onClick={() => ask('revoke')}>撤销并断开</button>
-                      )}
-                      <button onClick={() => ask('forget')}>仅从本地移除</button>
-                    </div>
-                  )}
-                </section>}
+                    )}
+                  </section>
+                )}
               </>
             )}
           </>

@@ -17,4 +17,8 @@
 .binding .tools { flex-wrap: wrap }
 .binding button { background: #eef1fb; color: var(--accent) }
 .binding button.primary { background: var(--bad); color: white }
+.observation { min-height: 218px; margin-top: 0 }
+.observation[role=alert] { background: #fff8ef; border-color: #f4d4c9 }
+.observation[role=alert] svg { color: #a44e22 }
+.observation .primary { margin-top: 15px }
 .remote .notice { color: var(--bad); background: #fcebf0; padding: 14px; border-radius: 12px }
