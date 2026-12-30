@@ -11,6 +11,7 @@ from pathlib import Path
 
 import wire as w
 from client import Connections
+from lan import Source
 
 ROOT = Path(__file__).resolve().parent
 SESSION = "buckyos_session_token="
@@ -123,7 +124,18 @@ class App(w.Handler):
             "PROOF_REQUIRED",
             403,
         )
-        response = app.connections.route(self.command, route, body)
+        key = session["proof"]
+        if app.lan and self.command == "POST" and route == "connections/lan/login":
+            return 200, app.lan.login(key, session["expires_in"], body)
+        if app.lan and self.command == "POST" and route == "connections/lan/logout":
+            w.fields(body, "")
+            return 200, app.lan.logout(key)
+        if app.lan and self.command == "GET" and route == "connections/lan/snapshot":
+            response = 200, app.lan.snapshot(key)
+        else:
+            response = app.connections.route(self.command, route, body)
+            if app.lan and self.command == "GET" and route == "connections":
+                response[1].append(app.lan.view(key))
         if route.endswith("/snapshot"):
             # Do not release a slow read if the owner session has since expired.
             self.session()
@@ -131,9 +143,10 @@ class App(w.Handler):
         return response
 
 
-def create(address, connections, verify, zone, web):
+def create(address, connections, verify, zone, web, lan=None):
     server = w.Server(address, App)
     server.connections = connections
+    server.lan = lan
     server.verify = verify
     server.secret = secrets.token_bytes(32)
     server.hostname = "usdbnode." + zone
@@ -195,6 +208,7 @@ def main():
         VerifyHub(env["BUCKYOS_HOST_GATEWAY"]),
         policy["zone"],
         ROOT / "web",
+        Source(policy["http_source"]) if "http_source" in policy else None,
     )
     print("USDBNode Worker ready", flush=True)
     server.serve_forever()

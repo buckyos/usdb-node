@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "remote"))
 import wire as w  # noqa: E402
+from lan import Source  # noqa: E402
 
 
 def write(path, value):
@@ -20,6 +21,12 @@ def write(path, value):
 
 def stage(args):
     w.endpoint(args.host, args.port)
+    extra = {}
+    if args.http_source:
+        # Copy only reviewed identity fields. No credentials belong in a PIKG.
+        policy = w.parse(args.http_source.read_bytes())
+        Source(policy)
+        extra["http_source"] = policy
     if not re.fullmatch("[a-z0-9][a-z0-9-]{0,44}", args.owner) or not re.fullmatch(
         r"(?:[a-z0-9-]+\.)+[a-z0-9-]+", args.zone
     ):
@@ -46,9 +53,10 @@ def stage(args):
             app_did=app["did"],
             host=args.host,
             port=args.port,
+            **extra,
         ),
     )
-    for name in ("main.py", "client.py", "wire.py"):
+    for name in ("main.py", "client.py", "wire.py", "lan.py"):
         shutil.copyfile(ROOT / "remote" / name, script / name)
     shutil.copyfile(
         ROOT / "contracts/snapshot.schema.json", script / "snapshot.schema.json"
@@ -81,5 +89,10 @@ if __name__ == "__main__":
     for field in ("zone", "owner", "host"):
         cli.add_argument("--" + field, required=True)
     cli.add_argument("--port", type=int, default=28441)
+    cli.add_argument(
+        "--http-source",
+        type=Path,
+        help="Approved M1 origin and pinned node/network JSON",
+    )
     cli.add_argument("output", type=Path)
     stage(cli.parse_args())

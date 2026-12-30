@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from common.pairing import PairingLab, ROOT, USER, client, w
+import lan
 import main as app
 
 try:
@@ -65,9 +66,9 @@ class AppTest(unittest.TestCase):
         h.update(headers)
         conn = http.client.HTTPConnection(*self.api.server_address, timeout=3)
         conn.request(
-            "POST" if body else "GET",
+            "POST" if body is not None else "GET",
             "/api/v1/" + path,
-            w.encode(body) if body else None,
+            w.encode(body) if body is not None else None,
             h,
         )
         response = conn.getresponse()
@@ -109,6 +110,156 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.call("connections", **proof)[0], 401)
         self.verify.side_effect = w.Fault("AUTH_UNAVAILABLE", 503)
         self.assertEqual(self.call("connections", **proof)[0], 503)
+
+    def provision_http(self):
+        data = json.loads((ROOT / "contracts/examples/ready.json").read_bytes())
+        data.update(observed_at_ms=w.now() * 1000, served_at_ms=w.now() * 1000)
+        self.api.lan = lan.Source(
+            dict(
+                origin="http://192.168.1.119:28041",
+                node_id=data["node_id"],
+                network=data["network"],
+            )
+        )
+        return data
+
+    def test_http_owner_session(self):
+        login = "connections/lan/login"
+        snapshot = "connections/lan/snapshot"
+        ticket = dict(ticket="a" * 64)
+        auth = {
+            "Origin": "https://" + HOST,
+            "X-USDBNode-Proof": self.call()[1]["proof"],
+        }
+        self.assertEqual(self.call(login, ticket, **auth)[0], 404)
+        data = self.provision_http()
+        upstream = dict(cookie="usdbnode=" + "b" * 64, proof="c" * 64)
+        with patch.object(lan, "exchange", side_effect=[upstream, data, None]) as send:
+            self.assertEqual(self.call(login, ticket)[0], 403)
+            self.assertEqual(
+                self.call(login, dict(ticket, origin="http://example.com"), **auth)[0],
+                400,
+            )
+            self.assertEqual(self.call(snapshot, **auth)[0], 401)
+            send.assert_not_called()
+            self.assertEqual(
+                self.call(login, ticket, **auth), (200, {"status": "connected"})
+            )
+            self.assertEqual(self.call(login, ticket, **auth)[0], 409)
+            row = self.call("connections", **auth)[1][0]
+            self.assertEqual(
+                set(row), {"id", "alias", "status", "transport", "expires_at"}
+            )
+            self.assertEqual(row["status"], "active")
+            other = {"Cookie": app.SESSION + token(jti=2)}
+            other["X-USDBNode-Proof"] = self.call(**other)[1]["proof"]
+            self.assertEqual(
+                self.call("connections", **other)[1][0]["status"], "locked"
+            )
+            self.assertEqual(self.call(snapshot, **other)[0], 401)
+            self.assertEqual(self.call(snapshot, **auth), (200, data))
+            self.assertEqual(
+                self.call("connections/lan/logout", {}, **auth),
+                (200, {"status": "signed_out"}),
+            )
+            self.assertEqual(self.call(snapshot, **auth)[0], 401)
+            self.assertEqual(send.call_count, 3)
+
+    def test_http_stale_or_changed_node(self):
+        data = self.provision_http()
+        src = self.api.lan
+        ticket = dict(ticket="a" * 64)
+        changed = dict(data, node_id="node_" + "d" * 32)
+        with patch.object(lan, "exchange", side_effect=[{}, changed, {}]) as send:
+            src.login("one", 9000, ticket)
+            self.assertLessEqual(src.view("one")["expires_at"], w.now() + 900)
+            with self.assertRaisesRegex(w.Fault, "BINDING_MISMATCH"):
+                src.snapshot("one")
+            self.assertEqual(src.view("one")["status"], "locked")
+            src.login("two", 60, ticket)
+            with patch.object(w, "now", return_value=w.now() + 61):
+                with self.assertRaisesRegex(w.Fault, "LAN_LOGIN_REQUIRED"):
+                    src.snapshot("two")
+            self.assertEqual(send.call_count, 3)
+
+    def test_http_bridge_requires_explicit_ood_in_same_subnet(self):
+        self.provision_http()
+        policy = self.api.lan.policy
+        for host in [
+            "192.168.2.204",
+            "example.test",
+            "192.168.1.119",
+            "192.168.1.0",
+            "127.0.0.1",
+        ]:
+            with self.assertRaisesRegex(w.Fault, "ENDPOINT_DENIED"):
+                lan.Source(dict(policy, ood_ipv4=host))
+        src = lan.Source(dict(policy, ood_ipv4="192.168.1.204"))
+        with (
+            patch.object(lan.socket, "socket") as create,
+            patch.dict(os.environ, BUCKYOS_HOST_GATEWAY="host.docker.internal"),
+            patch.object(lan.Path, "is_file", return_value=True),
+        ):
+            sock = create.return_value
+            sock.getsockname.return_value = ("172.17.0.5", 42000)
+            with self.assertRaisesRegex(w.Fault, "ENDPOINT_DENIED"):
+                lan.direct_connection(src.ip)
+            sock.setsockopt.assert_called_once_with(
+                lan.socket.SOL_SOCKET, lan.socket.SO_DONTROUTE, 1
+            )
+            sock.reset_mock()
+            conn = lan.direct_connection(src.ip, src.ood_ipv4)
+            sock.setsockopt.assert_called_once_with(
+                lan.socket.IPPROTO_IP, lan.socket.IP_TTL, 2
+            )
+            sock.connect.assert_called_once_with(("192.168.1.119", 28041))
+            conn.close()
+            sock.getsockname.return_value = ("192.168.1.5", 42000)
+            with self.assertRaisesRegex(w.Fault, "ENDPOINT_DENIED"):
+                lan.direct_connection(src.ip, src.ood_ipv4)
+
+    def test_http_only_direct_local_origins(self):
+        for host in ["127.0.0.1", "192.168.1.119", "172.16.5.9", "10.2.3.4"]:
+            self.assertEqual(str(lan.target(f"http://{host}:28041")), host)
+        for host in [
+            "127.0.0.2",
+            "localhost",
+            "10.0.0.1@8.8.8.8",
+            "169.254.169.254",
+            "1.1.1.1",
+            "100.64.1.2",
+            "192.168.1.255",
+            "[::1]",
+            "0.0.0.0",
+        ]:
+            with self.assertRaisesRegex(w.Fault, "ENDPOINT_DENIED"):
+                lan.target(f"http://{host}:28041")
+        for origin in [
+            "http://10.0.0.1:80",
+            "http://192.168.1.1:28041/path",
+            "http://user@127.0.0.1:28041",
+            "https://127.0.0.1:28041",
+        ]:
+            with self.assertRaisesRegex(w.Fault, "ENDPOINT_DENIED"):
+                lan.target(origin)
+        ip = lan.target("http://192.168.1.119:28041")
+        with patch.object(lan.socket, "socket") as create:
+            sock = create.return_value
+            sock.getsockname.return_value = ("192.168.2.204", 3456)
+            with self.assertRaisesRegex(w.Fault, "ENDPOINT_DENIED"):
+                lan.exchange(ip, "login", ticket="a" * 64)
+            sock.setsockopt.assert_called_once_with(
+                lan.socket.SOL_SOCKET, lan.socket.SO_DONTROUTE, 1
+            )
+            sock.sendall.assert_not_called()
+            sock.close.assert_called_once()
+        with patch.object(lan, "direct_connection") as connect:
+            conn = connect.return_value
+            conn.getresponse.return_value.status = 307
+            with self.assertRaisesRegex(w.Fault, "NODE_REFUSED"):
+                lan.exchange(ip, "login", ticket="a" * 64)
+            conn.request.assert_called_once()
+            conn.close.assert_called_once()
 
     def test_verify_hub_request_is_targeted_and_fails_closed(self):
         verify = app.VerifyHub("host.docker.internal")
@@ -250,7 +401,11 @@ class AppTest(unittest.TestCase):
                     page.screenshot(
                         path=folder / "buckyos-overview.png", full_page=True
                     )
-                fixture.data.update(schema_version=w.DIAGNOSTICS, state="blocked", diagnostic="RESOURCE_INVALID")
+                fixture.data.update(
+                    schema_version=w.DIAGNOSTICS,
+                    state="blocked",
+                    diagnostic="RESOURCE_INVALID",
+                )
                 fixture.data["mining"].update(state="UNKNOWN", work_available=None)
                 fixture.write()
                 page.get_by_role("button", name="刷新").click()
@@ -258,13 +413,56 @@ class AppTest(unittest.TestCase):
                 page.get_by_text("154,516", exact=True).first.wait_for()
                 self.assertNotIn("正在挖矿", page.inner_text("body"))
                 if screenshots:
-                    page.screenshot(path=folder / "resource-blocked.png", full_page=True)
+                    page.screenshot(
+                        path=folder / "resource-blocked.png", full_page=True
+                    )
                 page.evaluate("window.dispatchEvent(new Event('blur'))")
                 page.get_by_text("已隐藏节点信息", exact=False).wait_for()
                 fixture.node.admin(dict(action="revoke", id=view["claim_id"]))
                 page.evaluate("window.dispatchEvent(new Event('focus'))")
                 page.get_by_text("授权已失效", exact=False).wait_for()
                 self.assertFalse(page.locator(".hero").is_visible())
+                # A separately provisioned HTTP origin uses the same verified
+                # Desktop session but never asks for a pairing invitation.
+                sample = self.provision_http()
+                page.reload()
+                page.locator(".connection").filter(has_text="需要登录票据").click()
+                page.locator("#ticket").wait_for()
+                self.assertTrue(
+                    page.get_by_text("usdbnode ticket", exact=True).is_visible()
+                )
+                for width in (320, 538, 1200):
+                    page.set_viewport_size(dict(width=width, height=740))
+                    self.assertTrue(
+                        page.evaluate(
+                            "document.documentElement.scrollWidth<=innerWidth"
+                        )
+                    )
+                if screenshots:
+                    page.screenshot(path=folder / "buckyos-ticket.png", full_page=True)
+                page.locator("#ticket").fill("invalid")
+                page.get_by_role("button", name="查看节点状态").click()
+                page.get_by_text("票据无效", exact=False).wait_for()
+                self.assertEqual(page.locator("#ticket").input_value(), "")
+                ticket = "f" * 64
+                session = dict(cookie="usdbnode=" + "d" * 64, proof="e" * 64)
+                with patch.object(lan, "exchange", side_effect=[session, sample, None]):
+                    page.locator("#ticket").fill(ticket)
+                    page.get_by_role("button", name="查看节点状态").click()
+                    page.locator(".hero").wait_for()
+                    self.assertFalse(
+                        page.evaluate(
+                            "values => values.some(v => [location.href, JSON.stringify(sessionStorage), "
+                            "JSON.stringify(localStorage), document.body.innerText].some(s => s.includes(v)))",
+                            [ticket, *session.values()],
+                        )
+                    )
+                    page.get_by_role("button", name="退出 HTTP 节点").click()
+                    page.get_by_text("已退出 HTTP 节点。", exact=True).wait_for()
+                    page.locator(".connection").filter(
+                        has_text="需要登录票据"
+                    ).wait_for()
+                    self.assertFalse(page.locator(".hero").is_visible())
                 self.assertEqual(errors, [])
             finally:
                 browser.close()

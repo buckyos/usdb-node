@@ -1,0 +1,13 @@
+[Unit]
+Description=Allow the USDB operator to request a one-time console ticket
+
+[Socket]
+ListenStream=/run/usdbnode-ticket.sock
+SocketUser=usdb
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

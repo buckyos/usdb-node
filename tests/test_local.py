@@ -94,6 +94,14 @@ class LocalTests(unittest.TestCase):
         self.assertIn("SameSite=Strict", cookie)
         self.headers = {"Cookie":cookie.split(";")[0], "X-USDBNode-Proof":json.loads(text)["proof"]}
 
+    def test_lan_http_requires_a_private_host_and_direct_browser_port(self):
+        for args in (["0.0.0.0"], ["127.0.0.1"], ["::"], ["203.0.113.1"], ["169.254.0.1"],
+                     ["192.168.1.0"], ["192.168.1.255"], ["192.168.1.2", "--browser-port", "38041"]):
+            result = subprocess.run([BINARY, "serve", "--lan-http", *args], cwd=self.state.parent,
+                                    capture_output=True, timeout=3)
+            self.assertEqual(result.returncode, 2, args)
+        self.http("GET", "/", 403, Host="192.168.1.2", **{"X-Forwarded-For": "127.0.0.1"})
+
     def test_session_boundary(self):
         body = json.dumps({"ticket":self.ticket})
         self.http("GET", SNAPSHOT, 401)

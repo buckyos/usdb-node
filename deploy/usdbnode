@@ -1,0 +1,23 @@
+#!/usr/bin/python3 -I
+"""Operator entry point for the split-account systemd installation."""
+
+import os
+import re
+import socket
+import sys
+
+
+if sys.argv[1:] != ["ticket"]:
+    os.execv("/opt/usdbnode/usdbnode", ["usdbnode", *sys.argv[1:]])
+
+try:
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        sock.connect("/run/usdbnode-ticket.sock")
+        with sock.makefile("rb") as stream:
+            ticket = stream.readline(66)
+        if not re.fullmatch(rb"[0-9a-f]{64}\n", ticket):
+            raise SystemExit("No ticket issued. Check the USDBNode service.")
+        sys.stdout.buffer.write(ticket)
+except OSError:
+    raise SystemExit("Cannot access the operator ticket socket. Check the account and service.") from None

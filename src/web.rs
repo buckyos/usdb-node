@@ -1,11 +1,11 @@
-//! A bounded loopback API. The browser has no path to the node CLI or raw reports.
+//! Read-only console. Default to loopback with an explicit trusted LAN test mode.
 
 use crate::{auth, snapshot::Source};
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode as Code, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -13,7 +13,13 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::{collections::HashMap, net::Ipv4Addr, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
 use tokio::{
     net::TcpListener,
     signal::unix::{SignalKind, signal},
@@ -22,6 +28,7 @@ use tracing::{info, warn};
 
 type Assets = HashMap<String, (&'static str, Bytes)>;
 struct App {
+    bind: Ipv4Addr,
     host: String,
     origin: String,
     auth: auth::Shared,
@@ -64,7 +71,25 @@ fn authenticated(app: &App, headers: &HeaderMap, logout: bool) -> Option<u64> {
         .check(cookie, proof, Instant::now(), logout)
 }
 
-async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response {
+// Use the direct TCP peer only. Forwarding headers cannot grant LAN access.
+fn permitted_peer(bind: Ipv4Addr, peer: IpAddr) -> bool {
+    match peer {
+        IpAddr::V4(ip) if bind.is_loopback() => ip.is_loopback(),
+        IpAddr::V4(ip) => {
+            bind.is_private()
+                && ip.octets()[..3] == bind.octets()[..3]
+                && !matches!(ip.octets()[3], 0 | 255)
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
+async fn guard(
+    State(app): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
     let headers = req.headers();
     let write = req.method() != Method::GET && req.method() != Method::HEAD;
     let origin_ok = if write || headers.contains_key(header::ORIGIN) {
@@ -74,7 +99,9 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
     };
     let host_ok = unique(headers, "host") == Some(app.host.as_str())
         && req.uri().authority().is_none_or(|a| a.as_str() == app.host);
-    let mut response = if !host_ok || !origin_ok || req.uri().query().is_some() {
+    let mut response = if !permitted_peer(app.bind, peer.ip()) {
+        failure(Code::FORBIDDEN, "FORBIDDEN", false)
+    } else if !host_ok || !origin_ok || req.uri().query().is_some() {
         failure(Code::FORBIDDEN, "INVALID_ORIGIN", false)
     } else if req.uri().path().starts_with("/api/")
         && req.uri().path() != "/api/v1/login"
@@ -208,18 +235,20 @@ fn routes(app: Shared) -> Router {
         .with_state(app)
 }
 
+/// Serve one exact browser origin. The ticket socket stays local in both modes.
 pub(crate) async fn serve(
     dir: PathBuf,
     path: PathBuf,
     web_dir: PathBuf,
     port: u16,
     browser_port: u16,
+    bind: Ipv4Addr,
     mining: bool,
 ) -> Result<()> {
     let host = if browser_port == 80 {
-        String::from("127.0.0.1")
+        bind.to_string()
     } else {
-        format!("127.0.0.1:{browser_port}")
+        format!("{bind}:{browser_port}")
     };
     let origin = format!("http://{host}");
     let mut assets = HashMap::new();
@@ -241,9 +270,10 @@ pub(crate) async fn serve(
     }
     let source = Arc::new(Source::new(path, mining)?);
     let auth = auth::Shared::default();
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let listener = TcpListener::bind((bind, port)).await?;
     let (socket, _lock) = auth::listen(&dir)?;
     let app = Arc::new(App {
+        bind,
         host,
         origin: origin.clone(),
         auth: auth.clone(),
@@ -252,13 +282,40 @@ pub(crate) async fn serve(
         mining,
     });
     let mut stop = signal(SignalKind::terminate())?;
-    info!(port, origin, mining, "Local read-only console listening");
+    if !bind.is_loopback() {
+        warn!(%bind, "Unencrypted HTTP for trusted /24 LAN testing only. Do not forward this port");
+    }
+    info!(port, origin, mining, "Read-only console listening");
     tokio::select! {
-        result=axum::serve(listener,routes(app)).into_future()=>result?,
+        result=axum::serve(listener,routes(app).into_make_service_with_connect_info::<SocketAddr>()).into_future()=>result?,
         result=auth::issue_loop(socket,auth)=>result?,
         _=stop.recv()=>{},
         _=tokio::signal::ctrl_c()=>{},
     }
     std::fs::remove_file(dir.join("ticket.sock"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_direct_peers_in_the_selected_private_subnet_are_allowed() {
+        let bind = crate::lan_host("192.168.21.42").unwrap();
+        assert!(permitted_peer(bind, "192.168.21.8".parse().unwrap()));
+        for ip in [
+            "192.168.20.8",
+            "192.168.21.0",
+            "192.168.21.255",
+            "127.0.0.1",
+            "::1",
+            "::ffff:192.168.21.8",
+            "10.0.0.1",
+            "203.0.113.1",
+        ] {
+            assert!(!permitted_peer(bind, ip.parse().unwrap()), "{ip}");
+        }
+        assert!(!permitted_peer(Ipv4Addr::LOCALHOST, IpAddr::V4(bind)));
+    }
 }

@@ -41,6 +41,33 @@ class WorkerPackage(unittest.TestCase):
                 )
                 self.assertFalse(root.exists())
             subprocess.run([*args, "192.168.20.10", root], check=True)
+            self.assertNotIn(
+                "http_source", json.loads((root / "dist/policy.json").read_bytes())
+            )
+            root = Path(tmp) / "with-source"
+            source = Path(tmp) / "source.json"
+            sample = json.loads((ROOT / "contracts/examples/ready.json").read_bytes())
+            policy = dict(
+                origin="http://192.168.20.11:28041",
+                node_id=sample["node_id"],
+                network=sample["network"],
+            )
+            cmd = [*args, "192.168.20.10", "--http-source", source, root]
+            for invalid in (
+                dict(policy, ticket="secret"),
+                dict(policy, origin="http://1.1.1.1:28041"),
+            ):
+                source.write_text(json.dumps(invalid))
+                self.assertNotEqual(
+                    subprocess.run(cmd, capture_output=True).returncode, 0
+                )
+                self.assertFalse(root.exists())
+            source.write_text(json.dumps(policy))
+            subprocess.run(cmd, check=True)
+            self.assertEqual(
+                json.loads((root / "dist/policy.json").read_bytes())["http_source"],
+                policy,
+            )
             app = json.loads((root / "dapp_meta/app.json").read_bytes())
             self.assertEqual(app["permissions"], [])
             self.assertFalse(

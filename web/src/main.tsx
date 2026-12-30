@@ -5,6 +5,8 @@ import { forget, hasProof, login, logout, observe, RequestError, type Snapshot }
 import { Overview, tabs, type Tab } from './overview'
 import './style.css'
 
+const lan = window.location.hostname !== '127.0.0.1'
+
 const issues: Record<string, string> = {
   OBSERVATION_STALE: '观测已过期。请检查主机采集进程及监控文件的更新时间。',
   OBSERVATION_UNAVAILABLE: '尚未取得有效观测。请确认采集器正在运行，并检查监控是否已启用。',
@@ -44,7 +46,7 @@ function Login({ onLogin, expired }: { onLogin: () => void; expired: boolean }) 
   return (
     <main className="login panel">
       <KeyRound size={30} />
-      <h1>登录本机控制台</h1>
+      <h1>{lan ? '登录局域网控制台' : '登录本机控制台'}</h1>
       <p>在主机上使用管理服务账号获取一次性票据。</p>
       <pre>usdbnode ticket</pre>
       <form onSubmit={submit}>
@@ -63,7 +65,7 @@ function Login({ onLogin, expired }: { onLogin: () => void; expired: boolean }) 
           {busy ? '正在登录…' : '查看节点状态'}
         </button>
       </form>
-      <small>仅限本机或 SSH 隧道使用。请勿输入钱包私钥。</small>
+      <small>{lan ? 'HTTP 未加密，仅限可信局域网测试。' : '仅限本机或 SSH 隧道使用。'}请勿输入钱包私钥。</small>
     </main>
   )
 }
@@ -158,7 +160,7 @@ function Console() {
               ))}
             </nav>
           )}
-          <span className="mode">本机 · 只读</span>
+          <span className="mode">{lan ? '局域网 HTTP · 只读' : '本机 · 只读'}</span>
           {signedIn && (
             <div className="tools">
               <button disabled={busy} onClick={refresh} aria-label="刷新" title="刷新">
@@ -200,7 +202,7 @@ function Console() {
             <section className="panel error" role="alert">
               <Unplug />
               <h1>暂时无法确认节点状态</h1>
-              <p>{issues[issue.code] || '无法联系本机管理服务，请检查主机或 SSH 隧道。'}</p>
+              <p>{issues[issue.code] || (lan ? '无法联系管理服务，请检查节点和局域网连接。' : '无法联系本机管理服务，请检查主机或 SSH 隧道。')}</p>
               <small>
                 {issue.code} {issue.id && '· ' + issue.id}
               </small>

@@ -1,0 +1,20 @@
+[Unit]
+Description=Issue one USDBNode ticket for the local operator
+Requisite=usdbnode.service
+After=usdbnode.service
+
+[Service]
+User=usdbnode
+Group=usdbnode
+ExecStart=/opt/usdbnode/usdbnode --state-dir /run/usdbnode ticket
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=5
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/run/docker.sock

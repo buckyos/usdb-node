@@ -21,14 +21,17 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 | 方法和路径 | 语义 |
 | --- | --- |
 | `GET /api/v1/session` | 通过 verify-hub 核验所有者，返回 mode、subject、expires_in 和 proof。后续每条请求同时带 Cookie 和 X-USDBNode-Proof |
-| `GET /api/v1/connections` | 仅列当前主体有权管理的绑定记录。连接 ID、别名、授权状态、指纹、有效期及已有的最后联系时间，不返回密钥或可直接使用的地址 |
+| `GET /api/v1/connections` | 仅列当前主体有权管理的绑定记录，不返回密钥。可选的临时 HTTP 条目使用 `id=lan`、`transport=http`、固定来源地址作为别名，状态为 `locked` 或 `active` |
+| `POST /api/v1/connections/lan/login` | 仅配置了 HTTP 来源时可用。请求体只接受 `ticket`，由 Worker 兑换并保存节点会话。返回 `connected`，不返回节点 Cookie 或 proof |
+| `GET /api/v1/connections/lan/snapshot` | 仅当前所有者会话可读。校验 M1 快照、节点 ID 和网络，未登录或超时返回 `LAN_LOGIN_REQUIRED` |
+| `POST /api/v1/connections/lan/logout` | 请求体为空对象。清除当前 Worker 会话并请求节点注销，返回 `signed_out` 或 `local_only` |
 | `POST /api/v1/pairings/preview` | 只校验 invitation 中的私网目标、网络、期限、范围及节点 CA 指纹。无出站连接，不消费邀请 |
 | `POST /api/v1/pairings` | 仅限获准的实例所有者。请求体含一次性 invitation、确认的 ca_sha256 和选择的 scopes，返回 202、局部申请 ID、请求指纹、失效时间和最小轮询间隔 |
 | `GET /api/v1/pairings/{id}` | 仅创建者查看本地申请，状态为 pending、approved、active、denied、expired、cancelled 或 revoked。申请与连接使用同一 App 本地 ID |
 | `GET /api/v1/connections/{id}/snapshot` | 读取当前授权的[节点快照](../contracts/examples/ready.json)。校验响应主体、网络与时效，检查返回 scopes 是当前绑定允许的子集 |
 | `POST /api/v1/connections/{id}/disconnect` | `revoke` 请求节点撤销本连接，`forget` 只删除本地绑定。分别报告 `revoked` 或 `local_only`，后者不能显示为节点端撤销成功 |
 
-同源连接 ID 是按主体隔离的随机引用，节点 ID 是主机管理实例的稳定标识。Linux 默认一条本地连接，不向本地连接提供解除远程授权的错误入口。本机创建邀请、审批、列出授权和强制撤销走运维账号的 Unix socket，独立于 App 会话。
+配对连接 ID 是按主体隔离的随机引用，节点 ID 是主机管理实例的稳定标识。`lan` 独立于配对流程，不接受浏览器提供的目标地址。Linux 默认一条本地连接，不向本地连接提供解除远程授权的错误入口。本机创建邀请、审批、列出授权和强制撤销走运维账号的 Unix socket，独立于 App 会话。
 
 ## App 后端与节点之间
 

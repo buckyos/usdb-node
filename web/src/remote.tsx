@@ -9,6 +9,7 @@ import './remote.css'
 type Preview = Pick<Snapshot, 'network' | 'node_id' | 'scopes'> & { ca_sha256: string; deadline: number }
 type Connection = {
   id: string
+  transport?: 'http'
   alias: string
   claim_id: string
   status: keyof typeof stages
@@ -20,6 +21,7 @@ type Connection = {
   expires_at: number
 }
 const stages = {
+  locked: '需要登录票据',
   pending: '等待节点批准',
   approved: '正在验证连接',
   active: '已配对',
@@ -29,6 +31,11 @@ const stages = {
   revoked: '授权已撤销',
 }
 const issues: Record<string, string> = {
+  INVALID_TICKET: '票据无效、已使用或已过期，请在节点重新获取。',
+  LAN_LOGIN_REQUIRED: '节点会话已结束，请在节点重新获取票据。',
+  ALREADY_CONNECTED: '节点已连接，请刷新查看。',
+  INVALID_OBSERVATION: '无法验证节点返回的状态，已停止展示。',
+  NODE_REFUSED: '节点拒绝了本次请求，请检查节点服务和局域网配置。',
   LOGIN_REQUIRED: '请从 BuckyOS 桌面重新登录后打开应用。',
   OWNER_REQUIRED: '此应用仅对实例所有者开放。',
   AUTH_UNAVAILABLE: '暂时无法向 BuckyOS 核验身份，已隐藏节点信息。',
@@ -167,6 +174,42 @@ function Pair({ done, fail }: { done: (id: string) => void; fail: (e: unknown) =
   )
 }
 
+function Ticket({ origin, done }: { origin: string; done: () => void }) {
+  const [busy, working] = useState(false)
+  const [error, report] = useState('')
+  const address = new URL(origin)
+  const local = address.hostname === '127.0.0.1'
+  return (
+    <form className="panel pair" onSubmit={async (event) => {
+      event.preventDefault()
+      if (busy) return
+      const form = event.currentTarget
+      const ticket = String(new FormData(form).get('ticket')).trim()
+      form.reset()
+      working(true)
+      report('')
+      try {
+        await request('connections/lan/login', post({ ticket }))
+        done()
+      } catch (e) {
+        report(message(e))
+      } finally {
+        working(false)
+      }
+    }}>
+      <small>HTTP · 只读　/　{origin}</small>
+      <h1>登录{local ? '本机' : '局域网'}节点</h1>
+      <p>在节点终端以 usdb 身份执行以下命令。票据在 2 分钟内有效，仅可使用一次。</p>
+      <code className="command">usdbnode ticket</code>
+      <label htmlFor="ticket">一次性登录票据</label>
+      <input id="ticket" type="password" autoComplete="off" name="ticket" required maxLength={128} />
+      <p>从 OOD 到节点的 HTTP 连接未加密，仅限可信网络测试。请勿输入密码或钱包私钥。</p>
+      {error && <p className="notice" role="alert">{error}</p>}
+      <button className="primary" disabled={busy}>{busy ? '正在登录…' : '查看节点状态'}</button>
+    </form>
+  )
+}
+
 function Console() {
   const [list, setList] = useState<Connection[]>()
   const [selected, select] = useState('')
@@ -291,6 +334,22 @@ function Console() {
     }
   }, [selected, hidden, version])
 
+  async function signOut() {
+    const id = ++generation.current
+    show(undefined)
+    try {
+      const result = await request<{ status: string }>('connections/lan/logout', post({}))
+      if (id !== generation.current) return
+      change('')
+      inform(result.status === 'signed_out' ? '已退出 HTTP 节点。' : '已清除本次连接，节点端会话注销未确认。')
+    } catch (e) {
+      if (id === generation.current) {
+        change('')
+        inform('未确认退出。' + message(e))
+      }
+    }
+  }
+
   async function remove() {
     if (!current || !confirm) return
     const id = ++generation.current
@@ -335,7 +394,7 @@ function Console() {
               ))}
             </nav>
           )}
-          <span className="mode">BuckyOS · 只读</span>
+          <span className="mode">{current?.transport === 'http' ? 'HTTP' : 'BuckyOS'} · 只读</span>
           <div className="tools">
             <button aria-label="刷新" onClick={() => change(selected)}>
               <RefreshCw />
@@ -387,11 +446,13 @@ function Console() {
                   list.map((c) => (
                     <button className="panel connection" key={c.id} onClick={() => change(c.id)}>
                       <span>{c.alias}</span>
-                      <span>{stages[c.status]}　›</span>
+                      <span>{c.transport === 'http' && c.status === 'active' ? '临时会话' : stages[c.status]}　›</span>
                     </button>
                   ))
                 )}
               </>
+            ) : current.transport === 'http' && !paired ? (
+              <Ticket origin={current.alias} done={() => change(current.id)} />
             ) : (
               <>
                 {paired ? (
@@ -438,7 +499,13 @@ function Console() {
                     )}
                   </section>
                 )}
-                <section className="panel binding">
+                {current.transport === 'http' ? (
+                  <section className="panel binding">
+                    <h2>临时只读连接</h2>
+                    <p>{current.alias} · HTTP 未加密 · 最晚于 {date(current.expires_at * 1000)} 到期</p>
+                    <button onClick={signOut}>退出 HTTP 节点</button>
+                  </section>
+                ) : <section className="panel binding">
                   <h2>
                     <ShieldCheck size={19} />
                     连接授权
@@ -469,7 +536,7 @@ function Console() {
                       <button onClick={() => ask('forget')}>仅从本地移除</button>
                     </div>
                   )}
-                </section>
+                </section>}
               </>
             )}
           </>
