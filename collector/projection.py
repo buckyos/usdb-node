@@ -1,4 +1,4 @@
-"""Pure conversion of node-kit evidence into the USDBNode v1 allowlist."""
+"""Pure conversion of node-kit evidence into the USDBNode snapshot allowlist."""
 
 from datetime import datetime, timezone
 import re
@@ -80,6 +80,8 @@ def component(item, probe, times):
         "VERIFYING": "syncing", "IMPORTING": "syncing", "INSTALLING": "starting",
         "FAILED": "failed", "BLOCKED": "failed",
     }.get(item.get("state"), "unknown")
+    if item["id"] == "bitcoin" and state == "syncing" and probe.get("rpc_available") is False:
+        return empty()
     ready = None
     if item["id"] in ("balance_history", "usdb_indexer"):
         source = probe.get("readiness", {})
@@ -133,6 +135,30 @@ def match_container(left, right):
                 and (left.startswith(right) or right.startswith(left)), "GENERATION_CHANGED")
 
 
+def resource_block(status):
+    """Only resource gates after successful dataset validation allow diagnostic progress."""
+    checks = status["checks"]
+    if status["overall_state"] == "BLOCKED" and checks.get("data", {}).get("state") == "ok":
+        return {"invalid": "RESOURCE_INVALID", "unavailable": "RESOURCE_UNAVAILABLE"}.get(
+            checks.get("resources", {}).get("state"))
+
+
+def partial_timeout(progress):
+    """Only a fresh, explicitly incomplete monitor sample can contribute partial evidence."""
+    return (progress.get("schema_version") == "usdb-console-monitor:v1"
+            and progress.get("observation_available") is False
+            and progress.get("overall_state") == "UNAVAILABLE"
+            and progress.get("collection", {}).get("outcome") == "timeout"
+            and progress["collection"].get("partial") is True)
+
+
+def bitcoin_diagnostic(item):
+    if (item.get("observation_unavailable") is True and item.get("display_state") == "UNAVAILABLE"
+            and not item.get("last_observed_at")):
+        return {"rpc_timeout": "BITCOIN_RPC_TIMEOUT", "probe_timeout": "BITCOIN_PROBE_TIMEOUT"}.get(
+            item.get("progress_phase"), "BITCOIN_UNAVAILABLE")
+
+
 def lifecycle(overall, progress_state, membership, incident_state, components):
     if (incident_state in ("DEEP_REORG_HALTED", "DATA_READ_ONLY") or overall in ("BLOCKED", "SNAPSHOT_INCOMPLETE")
             or progress_state == "BLOCKED"):
@@ -141,6 +167,11 @@ def lifecycle(overall, progress_state, membership, incident_state, components):
         return "degraded"
     if overall == "READY_TO_START":
         return "not_running"
+    if (overall == "READY" and progress_state in ("SYNCING", "IMPORTING", "VERIFYING")
+            and incident_state == "clear" and membership in ("FIRST_NODE", "CONNECTED")
+            and any(item["state"] == "syncing" for item in components.values())
+            and all(item["state"] not in ("failed", "unknown") for item in components.values())):
+        return "syncing"
     if overall in ("PREPARATION_REQUIRED", "STARTING"):
         return "syncing" if progress_state in ("SYNCING", "IMPORTING", "VERIFYING") else "starting"
     if overall == "AWAITING_PEERS":
@@ -185,12 +216,16 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
     base = evidence(status)
     guard = incident(base)
     progress_state = None
+    diagnostic = None
     if progress is not None:
         version = progress.get("schema_version")
         require(version in ("usdb-node-progress:v5", "usdb-console-monitor:v1"), "UNSUPPORTED_VERSION")
         check_binding(progress, network, release)
         if version == "usdb-console-monitor:v1":
-            require(progress.get("observation_available") is True, "OBSERVATION_UNAVAILABLE")
+            if partial_timeout(progress):
+                diagnostic = "COLLECTION_TIMEOUT"
+            else:
+                require(progress.get("observation_available") is True, "OBSERVATION_UNAVAILABLE")
             times.append(number(progress["observed_at_ms"]))
         times.append(timestamp(progress["observed_at"]))
         obs = evidence(progress)
@@ -217,6 +252,8 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
                 if previous.get(key) is not None and runtime.get(key) is not None:
                     require(previous[key] == runtime[key], "GENERATION_CHANGED")
             components[name] = component(item, probe, times)
+            if name == "bitcoin":
+                diagnostic = diagnostic or bitcoin_diagnostic(item)
             if name == "bitcoin" and components[name]["state"] in ("ready", "syncing"):
                 bg = item.get("background_validation", {})
                 if bg.get("available") is True and type(bg.get("validated")) is bool:
@@ -228,6 +265,14 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
         for name in readonly:
             components[name]["state"] = "failed"
     state = lifecycle("BLOCKED" if pending else overall, progress_state, membership, guard, components)
+    if pending or guard in ("DEEP_REORG_HALTED", "DATA_READ_ONLY"):
+        diagnostic = None
+    elif state == "blocked":
+        diagnostic = resource_block(status)
+    elif diagnostic:
+        # A sample failure alone cannot establish a service failure or a restart.
+        if state != "degraded":
+            state = "unknown"
     if state == "ready" and (checks.get("runtime", {}).get("state") != "ready"
                              or peers.get("state") != "READY"):
         state = "unknown"
@@ -242,6 +287,8 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
     result = dict(schema_version="usdbnode.snapshot.v1", node_id=node_id, network=network,
                   kit_release=release, scopes=["node.read"], state=state, membership=membership,
                   incident=guard, bitcoin_history=history, components=components)
+    if diagnostic:
+        result.update(schema_version="usdbnode.snapshot.v2", diagnostic=diagnostic)
     if mining:
         result["scopes"].append("mining.read")
         source = checks.get("mining", {})
@@ -249,7 +296,7 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
             sampled = timestamp(source.get("observed_at"))
         except ObservationError:
             sampled = None
-        if (state not in ("blocked", "stopped", "not_running") and sampled is not None
+        if (not diagnostic and state not in ("blocked", "stopped", "not_running") and sampled is not None
                 and 0 <= now - sampled <= MAX_AGE_MS):
             times.append(sampled)
         else:

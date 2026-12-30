@@ -20,6 +20,8 @@ TTL = 300
 POLL = 5
 LIFETIME = 30 * 86400
 VERSION = "usdbnode.snapshot.v1"
+DIAGNOSTICS = "usdbnode.snapshot.v2"
+ACCEPT_SNAPSHOT = "X-USDBNode-Accept-Snapshot"
 READ = ["node.read"]
 MINING = [*READ, "mining.read"]
 SCHEMA = json.loads(
@@ -141,7 +143,7 @@ def approval(invite, principal, scopes, key_hash, claim_id, deadline):
 
 def validator(schema):
     # The Linux reader uses the system package. The offline Worker ships the
-    # pure Python draft-07 evaluator. v1 uses only common keywords plus $defs.
+    # pure Python draft-07 evaluator. Both versions use common keywords plus $defs.
     try:
         from jsonschema import Draft202012Validator
     except ImportError:
@@ -172,7 +174,7 @@ valid_snapshot = validator(SCHEMA)
 
 def snapshot_check(data):
     require(
-        type(data) is dict and data.get("schema_version") == VERSION,
+        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS),
         "UNSUPPORTED_VERSION",
         502,
     )
@@ -182,6 +184,14 @@ def snapshot_check(data):
     current = time.time_ns() // 1_000_000
     require(observed <= published <= current + 2000, "INVALID_TIMESTAMP", 503)
     require(current - observed <= 120000, "OBSERVATION_STALE", 503)
+
+
+def negotiate(data, accepted):
+    """Expose a validated diagnostic only to clients that explicitly accept v2."""
+    if data["schema_version"] == DIAGNOSTICS and accepted != DIAGNOSTICS:
+        data = dict(data, schema_version=VERSION)
+        del data["diagnostic"]
+    return data
 
 
 def verify_binding(record, data):

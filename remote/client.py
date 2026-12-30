@@ -19,6 +19,7 @@ SAFE_ERRORS = {
     "UNSAFE_SOURCE",
     "INVALID_OBSERVATION",
     "OBSERVATION_UNAVAILABLE",
+    "PROBE_TIMEOUT",
     "SCOPE_DENIED",
     "UNSUPPORTED_VERSION",
     "RATE_LIMITED",
@@ -91,11 +92,14 @@ def fetch(record, path, payload=None):
         record["host"], record["port"], context=ctx, timeout=3
     )
     try:
+        headers = {"Content-Type": "application/json"}
+        if path == "/node/v1/snapshot":
+            headers[w.ACCEPT_SNAPSHOT] = w.DIAGNOSTICS
         conn.request(
             "POST" if payload is not None else "GET",
             path,
             w.encode(payload) if payload is not None else None,
-            {"Content-Type": "application/json"},
+            headers,
         )
         response = conn.getresponse()
         w.require(

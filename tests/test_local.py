@@ -135,6 +135,20 @@ class LocalTests(unittest.TestCase):
         self.http("GET", SNAPSHOT, 503)
         self.http("GET", "/", 200)
 
+    def test_negotiated_diagnostic_retains_v1_for_existing_clients(self):
+        self.login()
+        sample = json.loads(self.file.read_text())
+        sample.update(schema_version="usdbnode.snapshot.v2", state="blocked", diagnostic="RESOURCE_INVALID")
+        self.file.write_text(json.dumps(sample))
+        _, text = self.http("GET", SNAPSHOT, 200)
+        old = json.loads(text)
+        self.assertEqual((old["state"], old["schema_version"]), ("blocked", "usdbnode.snapshot.v1"))
+        self.assertNotIn("diagnostic", old)
+        _, text = self.http("GET", SNAPSHOT, 200, **{"X-USDBNode-Accept-Snapshot":"usdbnode.snapshot.v2"})
+        self.assertEqual(json.loads(text)["diagnostic"], "RESOURCE_INVALID")
+        self.file.write_text(json.dumps(dict(sample, diagnostic=PRIVATE)))
+        self.http("GET", SNAPSHOT, 502)
+
     @unittest.skipUnless(KIT, "Set USDBNODE_TEST_KIT_CLI to test a trusted release kit")
     def test_isolated_kit(self):
         # Fresh private state. Missing and malformed files stop before Docker probes.
@@ -185,6 +199,31 @@ class LocalTests(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             self.assertEqual(self.calls.read_text().splitlines(), ["--json", "--progress-json"])
             sample = json.loads(self.file.read_text())
+            sample.update(state="syncing")
+            sample["components"]["bitcoin"].update(state="syncing", current=967960)
+            self.file.write_text(json.dumps(sample))
+            page.get_by_role("button", name="刷新").click()
+            page.get_by_text("Bitcoin 正在同步").wait_for()
+            page.get_by_text("距离已知链头还差 1 个区块", exact=False).wait_for()
+            sample.update(state="unknown", schema_version="usdbnode.snapshot.v2", bitcoin_history="unknown")
+            sample["components"]["bitcoin"].update(state="unknown", current=None, target=None)
+            for code, title in (("BITCOIN_RPC_TIMEOUT", "Bitcoin RPC 响应超时"),
+                                ("BITCOIN_PROBE_TIMEOUT", "Bitcoin 采样程序超时"),
+                                ("COLLECTION_TIMEOUT", "本轮采集超时")):
+                sample.update(diagnostic=code)
+                self.file.write_text(json.dumps(sample))
+                page.get_by_role("button", name="刷新").click()
+                page.get_by_role("heading", name=title).wait_for()
+                page.get_by_text("154,516", exact=True).first.wait_for()
+                self.assertNotIn("967,960", page.inner_text("body"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                if folder := os.environ.get("USDBNODE_TEST_SCREENSHOTS"):
+                    Path(folder).mkdir(exist_ok=True, parents=True)
+                    page.set_viewport_size({"width":1280, "height":900})
+                    page.screenshot(path=Path(folder) / (code + ".png"), full_page=True)
+                    page.set_viewport_size({"width":320, "height":900})
+            sample.pop("diagnostic")
+            sample["schema_version"] = "usdbnode.snapshot.v1"
             sample.update(state="blocked", incident="DATA_READ_ONLY")
             sample["components"]["usdb_chain"]["state"] = "failed"
             self.file.write_text(json.dumps(sample))

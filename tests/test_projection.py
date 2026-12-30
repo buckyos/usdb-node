@@ -93,6 +93,57 @@ class ProjectionTests(unittest.TestCase):
                 self.assertEqual(self.output()["state"], "unknown")
                 source[key] = previous
 
+    def test_one_block_lag_with_ready_lifecycle_is_syncing(self):
+        self.progress.update(overall_state="SYNCING")
+        self.progress["components"][0].update(state="SYNCING", current=982282, total=982283)
+        self.progress["components"][1].update(state="WAITING")
+        value = self.output()
+        self.assertEqual((value["state"], value["components"]["bitcoin"]["current"]), ("syncing", 982282))
+        self.assertNotIn("diagnostic", value)
+        self.probes["bitcoin"]["rpc_available"] = False
+        self.assertEqual(self.output()["state"], "unknown")
+        self.probes["bitcoin"]["rpc_available"] = True
+        self.status["observations"]["incidents"]["status"] = "unavailable"
+        self.assertEqual(self.output()["state"], "unknown")
+        self.status["observations"]["incidents"]["status"] = "available"
+        self.progress["components"][0].update(observation_unavailable=True)
+        self.assertEqual(self.output()["state"], "unknown")
+        self.status["observations"]["incidents"]["events"] = [{"code": "DEEP_REORG_HALTED"}]
+        self.assertEqual(self.output()["state"], "blocked")
+
+    def test_missing_bitcoin_is_not_a_restart_or_stale_height(self):
+        self.status["checks"]["mining"] = dict(state="ACTIVE", applied=True, work_available=True,
+                                               mining=True, observed_at=iso(OBSERVED))
+        self.progress.update(overall_state="STARTING")
+        btc = self.progress["components"][0]
+        btc.update(state="STARTING", observation_unavailable=True, display_state="UNAVAILABLE")
+        for phase, reason in (("rpc_timeout", "BITCOIN_RPC_TIMEOUT"), ("probe_timeout", "BITCOIN_PROBE_TIMEOUT"),
+                              (PRIVATE, "BITCOIN_UNAVAILABLE")):
+            btc.update(progress_phase=phase)
+            value = self.output(mining=True)
+            self.assertEqual(value["diagnostic"], reason)
+            self.assertEqual(value["schema_version"], "usdbnode.snapshot.v2")
+            self.assertEqual(value["state"], "unknown")
+            self.assertEqual(value["bitcoin_history"], "unknown")
+            self.assertIsNone(value["components"]["bitcoin"]["current"])
+            self.assertEqual(value["components"]["usdb_chain"]["current"], 154516)
+            self.assertEqual(value["mining"], dict(state="UNKNOWN", work_available=None))
+            self.assertNotIn(PRIVATE, json.dumps(value))
+        value = self.output(readonly={"bitcoin"})
+        self.assertEqual(value["incident"], "DATA_READ_ONLY")
+        self.assertNotIn("diagnostic", value)
+
+    def test_resource_diagnostic_never_supersedes_incidents_or_a_pending_upgrade(self):
+        self.status.update(overall_state="BLOCKED")
+        self.status["checks"].update(data={"state":"ok"}, resources=dict(state="invalid", summary=PRIVATE))
+        value = self.output()
+        self.assertEqual((value["state"], value["diagnostic"]), ("blocked", "RESOURCE_INVALID"))
+        self.assertNotIn(PRIVATE, json.dumps(value))
+        self.assertNotIn("diagnostic", self.output(pending=True))
+        self.assertNotIn("diagnostic", self.output(readonly={"usdb_chain"}))
+        self.status["observations"]["incidents"]["events"] = [{"code": "DEEP_REORG_HALTED"}]
+        self.assertNotIn("diagnostic", self.output())
+
     def test_persistent_incident_and_missing_evidence(self):
         self.status["observations"]["incidents"]["status"] = "unavailable"
         self.assertEqual(self.output()["state"], "unknown")
@@ -184,6 +235,67 @@ class CollectorTests(unittest.TestCase):
             b"44 1 8:4 / /emergency_ro rw - ext4 /dev/sdd1 rw,discard",
         ]
         self.assertEqual(collect.readonly_mounts(mounts), {b"41", b"42"})
+
+    def test_only_validated_resource_blocks_take_diagnostic_progress(self):
+        status, progress = evidence(self.now)
+        self.env.chmod(0o600)
+        status.update(overall_state="BLOCKED")
+        status["checks"] = dict(data={"state":"ok"}, resources=dict(state="invalid", summary=PRIVATE))
+        path = self.root / "console/node-progress.json"
+        path.parent.mkdir()
+        collect.atomic_json(path, monitor(progress, self.now), 0o600)
+        with self.cli.open("a") as script:
+            script.write("sys.exit(int(sys.argv[4] == '--json'))\n")
+        for resource, data, expected in (("invalid", "ok", "RESOURCE_INVALID"),
+                                         ("unavailable", "ok", "RESOURCE_UNAVAILABLE"),
+                                         ("invalid", "invalid", None), ("steady", "ok", None)):
+            status["checks"]["data"]["state"] = data
+            status["checks"]["resources"]["state"] = resource
+            (self.root / "kit/--json").write_text(json.dumps(status))
+            result = collect.collect(self.opts)
+            self.assertEqual(result["state"], "blocked")
+            self.assertEqual(result.get("diagnostic"), expected)
+            self.assertEqual(result["components"]["usdb_chain"]["current"], 154516 if expected else None)
+        self.assertNotIn("--progress-json", (self.root / "kit/calls").read_text())
+        self.opts.progress = "monitor"
+        status["checks"]["resources"]["state"] = "invalid"
+        (self.root / "kit/--json").write_text(json.dumps(status))
+        stale = monitor(progress, self.now)
+        stale["observed_at_ms"] -= 121000
+        collect.atomic_json(path, stale, 0o600)
+        result = collect.collect(self.opts)
+        self.assertEqual(result["diagnostic"], "RESOURCE_INVALID")
+        self.assertIsNone(result["components"]["usdb_chain"]["current"])
+        stale["network"]["chain_id"] += 1
+        collect.atomic_json(path, stale, 0o600)
+        with self.assertRaisesRegex(ObservationError, "BINDING_MISMATCH"):
+            collect.collect(self.opts)
+
+    def test_partial_monitor_preserves_completed_components_without_new_probe(self):
+        path = self.root / "console/node-progress.json"
+        path.parent.mkdir()
+        sample = monitor(evidence(self.now)[1], self.now)
+        sample.update(observation_available=False, overall_state="UNAVAILABLE",
+                      collection=dict(outcome="timeout", partial=True))
+        sample["components"].pop(0)
+        sample["observations"]["incidents"] = dict(status="unavailable", events=[])
+        collect.atomic_json(path, sample, 0o600)
+        result = collect.collect(self.opts)
+        self.assertEqual((result["state"],result["diagnostic"]), ("unknown", "COLLECTION_TIMEOUT"))
+        self.assertEqual(result["incident"], "unknown")
+        self.assertEqual(result["components"]["usdb_chain"]["current"], 154516)
+        self.assertIsNone(result["components"]["bitcoin"]["current"])
+        self.assertEqual((self.root / "kit/calls").read_text(), "--json\n")
+        self.opts.progress = "monitor"
+        sample["observed_at_ms"] -= 121000
+        collect.atomic_json(path, sample, 0o600)
+        with self.assertRaisesRegex(ObservationError, "OBSERVATION_STALE"):
+            collect.collect(self.opts)
+        sample["observed_at_ms"] = self.now
+        sample["network"]["chain_id"] += 1
+        collect.atomic_json(path, sample, 0o600)
+        with self.assertRaisesRegex(ObservationError, "BINDING_MISMATCH"):
+            collect.collect(self.opts)
 
     def test_only_dataset_mount_ids_reach_projection(self):
         private = self.root / PRIVATE

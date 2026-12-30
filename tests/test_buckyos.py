@@ -250,6 +250,15 @@ class AppTest(unittest.TestCase):
                     page.screenshot(
                         path=folder / "buckyos-overview.png", full_page=True
                     )
+                fixture.data.update(schema_version=w.DIAGNOSTICS, state="blocked", diagnostic="RESOURCE_INVALID")
+                fixture.data["mining"].update(state="UNKNOWN", work_available=None)
+                fixture.write()
+                page.get_by_role("button", name="刷新").click()
+                page.get_by_text("资源配置检查未通过", exact=True).wait_for()
+                page.get_by_text("154,516", exact=True).first.wait_for()
+                self.assertNotIn("正在挖矿", page.inner_text("body"))
+                if screenshots:
+                    page.screenshot(path=folder / "resource-blocked.png", full_page=True)
                 page.evaluate("window.dispatchEvent(new Event('blur'))")
                 page.get_by_text("已隐藏节点信息", exact=False).wait_for()
                 fixture.node.admin(dict(action="revoke", id=view["claim_id"]))

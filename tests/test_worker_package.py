@@ -59,6 +59,12 @@ import main,client,wire
 assert 'jsonschema' not in sys.modules
 for raw in json.load(sys.stdin):
     assert wire.valid_snapshot(raw)
+    if raw["state"] == "ready" and "mining" not in raw:
+        new = dict(raw, schema_version=wire.DIAGNOSTICS, state="blocked", diagnostic="RESOURCE_INVALID")
+        assert wire.valid_snapshot(new)
+        assert wire.valid_snapshot(wire.negotiate(new, ""))
+        assert not wire.valid_snapshot(dict(new, state="ready"))
+        assert not wire.valid_snapshot(dict(new, diagnostic="PRIVATE"))
     raw["components"]["bitcoin"]["private_field"]="must never pass"
     assert not wire.valid_snapshot(raw)
     del raw["components"]["bitcoin"]["private_field"]

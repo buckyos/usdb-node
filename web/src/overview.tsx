@@ -48,6 +48,33 @@ const history = { validated: '验证完成', validating: '后台验证中', unkn
 const height = (n: number | null) => (n == null ? '—' : n.toLocaleString('en-US'))
 export const date = (ms: number) => new Date(ms).toLocaleString('zh-CN', { hour12: false })
 
+const diagnostics: Record<NonNullable<Snapshot['diagnostic']>, [string, string]> = {
+  RESOURCE_INVALID: [
+    '资源配置检查未通过',
+    '请用 usdb-node status --details 核对主机内存总量和容器配额。虚拟机还需检查气球内存。组件可能仍在运行。',
+  ],
+  RESOURCE_UNAVAILABLE: [
+    '无法确认运行资源',
+    '请检查 Docker 是否可访问，并用 usdb-node status --details 核对运行中的容器配额。',
+  ],
+  BITCOIN_RPC_TIMEOUT: [
+    'Bitcoin RPC 响应超时',
+    '本轮未取得 Bitcoin 高度。其他组件按各自的观测显示。若连续超时，请检查 Core 日志和磁盘负载。',
+  ],
+  BITCOIN_PROBE_TIMEOUT: [
+    'Bitcoin 采样程序超时',
+    '本轮未取得 Bitcoin 高度。请检查主机上的 Docker 响应和监控采集时限。',
+  ],
+  BITCOIN_UNAVAILABLE: [
+    '暂时无法读取 Bitcoin 进度',
+    '请检查 Bitcoin Core 和 RPC 连接。其他组件仍显示本轮取得的数据。',
+  ],
+  COLLECTION_TIMEOUT: [
+    '本轮采集超时',
+    '仅显示本轮已完成的检查。缺少高度的组件尚未返回结果，节点整体状态有待确认。',
+  ],
+}
+
 function summary(s: Snapshot): [string, string] {
   if (s.incident === 'DATA_READ_ONLY') {
     return [
@@ -56,6 +83,15 @@ function summary(s: Snapshot): [string, string] {
     ]
   }
   const blocked = s.incident === 'DEEP_REORG_HALTED'
+  if (!blocked && s.diagnostic && s.state !== 'degraded') return diagnostics[s.diagnostic]
+  const btc = s.components.bitcoin
+  if (s.state === 'syncing' && btc.state === 'syncing' && btc.current != null &&
+      btc.target != null && btc.current < btc.target) {
+    return [
+      'Bitcoin 正在同步',
+      `距离已知链头还差 ${height(btc.target - btc.current)} 个区块。余额历史和协议索引会随上游进度更新。`,
+    ]
+  }
   const notReady = (['balance_history', 'usdb_indexer'] as const).find(
     (k) => s.components[k].consensus_ready === false
   )
@@ -111,6 +147,20 @@ function summary(s: Snapshot): [string, string] {
   return descriptions[s.state]
 }
 
+function progressDetail(s: Snapshot, service: Service): string {
+  const c = s.components[service]
+  if (s.diagnostic === 'COLLECTION_TIMEOUT' && c.state === 'unknown' && c.current == null) {
+    return '本轮未取得进度'
+  }
+  if (service === 'bitcoin') {
+    if (s.diagnostic?.startsWith('BITCOIN_')) return diagnostics[s.diagnostic][0]
+    return '历史验证 · ' + history[s.bitcoin_history]
+  }
+  if (service === 'usdb_chain') return members[s.membership]
+  if (c.consensus_ready == null) return '暂无共识观测'
+  return c.consensus_ready ? '共识检查通过' : '等待共识就绪'
+}
+
 function Services({ s }: { s: Snapshot }) {
   return (
     <section className="panel">
@@ -120,16 +170,7 @@ function Services({ s }: { s: Snapshot }) {
       </h2>
       {(Object.keys(names) as Service[]).map((k) => {
         const c = s.components[k]
-        const indexed = k === 'usdb_indexer' || k === 'balance_history'
-        const detail = indexed
-          ? c.consensus_ready === true
-            ? '共识检查通过'
-            : c.consensus_ready === false
-            ? '等待共识就绪'
-            : '暂无共识观测'
-          : k === 'bitcoin'
-          ? '历史验证 · ' + history[s.bitcoin_history]
-          : members[s.membership]
+        const missing = c.state === 'unknown' && c.current == null
         return (
           <div className="row" key={k}>
             <b>{names[k]}</b>
@@ -137,8 +178,8 @@ function Services({ s }: { s: Snapshot }) {
               {height(c.current)}
               {c.target != null && ' / ' + height(c.target)}
             </span>
-            <small>{detail}</small>
-            <span className={'status ' + c.state}>{phases[c.state]}</span>
+            <small>{progressDetail(s, k)}</small>
+            <span className={'status ' + c.state}>{missing ? '暂无数据' : phases[c.state]}</span>
           </div>
         )
       })}
@@ -176,7 +217,7 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
           {n.bundle} <i>·</i> Chain ID {n.chain_id}
         </span>
       </div>
-      {(tab === 'overview' || danger) && (
+      {(tab === 'overview' || danger || (tab === 'services' && s.diagnostic)) && (
         <section className={'hero ' + (danger ? 'alert' : '')}>
           <div>
             <div className={'status ' + s.state}>
@@ -186,6 +227,7 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
             </div>
             <h2>{title}</h2>
             <p>{detail}</p>
+            {s.state === 'degraded' && s.diagnostic && <p>{diagnostics[s.diagnostic][0]}</p>}
             {tab === 'overview' && (
               <button
                 className="primary"
@@ -207,7 +249,7 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
           </article>
           <article>
             <Activity />
-            Bitcoin 高度<strong>{height(c.bitcoin.current)}</strong>
+            Bitcoin 高度<strong>{c.bitcoin.current == null && s.diagnostic ? '暂无数据' : height(c.bitcoin.current)}</strong>
           </article>
           <article>
             <Network />
@@ -271,6 +313,7 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
               ['管理实例', s.node_id],
               ['节点工具包', s.kit_release],
               ['运行状态', s.state],
+              ...(s.diagnostic ? [['采集诊断', diagnostics[s.diagnostic][0]] as [string, string]] : []),
               [
                 '阻断事件',
                 s.incident === 'clear'

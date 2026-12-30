@@ -30,6 +30,13 @@ export type Mining =
   | 'UNKNOWN'
 
 export interface Snapshot {
+  diagnostic?:
+    | 'RESOURCE_INVALID'
+    | 'RESOURCE_UNAVAILABLE'
+    | 'BITCOIN_RPC_TIMEOUT'
+    | 'BITCOIN_PROBE_TIMEOUT'
+    | 'BITCOIN_UNAVAILABLE'
+    | 'COLLECTION_TIMEOUT'
   node_id: string
   schema_version: string
   kit_release: string
@@ -67,6 +74,7 @@ export const forget = () => sessionStorage.removeItem(key)
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers()
+  if (path.endsWith('/snapshot')) headers.set('X-USDBNode-Accept-Snapshot', 'usdbnode.snapshot.v2')
   if (init.body) headers.set('Content-Type', 'application/json')
   const proof = sessionStorage.getItem(key)
   if (proof) headers.set('X-USDBNode-Proof', proof)
@@ -105,7 +113,8 @@ export async function observe(signal: AbortSignal) {
   const response = await request<Snapshot>('connections/local/snapshot', {
     signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
   })
-  if (response.schema_version !== 'usdbnode.snapshot.v1') throw new RequestError('UNSUPPORTED_VERSION')
+  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2'].includes(response.schema_version))
+    throw new RequestError('UNSUPPORTED_VERSION')
   if (
     response.served_at_ms < response.observed_at_ms ||
     response.served_at_ms - response.observed_at_ms > 120_000

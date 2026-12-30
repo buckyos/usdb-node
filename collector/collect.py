@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 
-from projection import MAX_AGE_MS, ObservationError, binding, project, require
+from projection import MAX_AGE_MS, ObservationError, binding, partial_timeout, project, require, resource_block
 
 MAX_FILE = 256 * 1024
 MAX_CLI = 2 * 1024 * 1024
@@ -150,7 +150,7 @@ def get_progress(opts, script, env):
         try:
             value = parse(read_file(directory / "node-progress.json", private=True))
             require(value.get("schema_version") == "usdb-console-monitor:v1", "UNSUPPORTED_VERSION")
-            if value.get("observation_available") is True:
+            if value.get("observation_available") is True or partial_timeout(value):
                 age = now_ms() - value["observed_at_ms"]
                 if age <= MAX_AGE_MS or opts.progress == "monitor":
                     return value
@@ -219,7 +219,16 @@ def collect(opts):
     status = query(script, env, "--json", opts.timeout)
     overall = status["overall_state"]
     progress = None
-    if not pending and overall in ("STARTING", "READY", "AWAITING_PEERS", "DEGRADED"):
+    supplemental = not pending and resource_block(status)
+    if supplemental:
+        # Resource validation can stop lifecycle checks before inventory. Supplemental
+        # evidence must not mask the block when the monitor or CLI is unavailable.
+        try:
+            progress = get_progress(opts, script, env)
+        except ObservationError as error:
+            if str(error) not in ("PROBE_TIMEOUT", "PROBE_FAILED", "OBSERVATION_UNAVAILABLE"):
+                raise
+    elif not pending and overall in ("STARTING", "READY", "AWAITING_PEERS", "DEGRADED"):
         progress = get_progress(opts, script, env)
     # Only inspect paths after the installed kit has validated its node.env.
     readonly = set()
@@ -228,8 +237,15 @@ def collect(opts):
     require(generation(env) == before and opts.cli.resolve(strict=True) == script, "GENERATION_CHANGED")
     require((before[0] is None) == (overall == "UNCONFIGURED") or overall == "BLOCKED",
             "GENERATION_CHANGED")
-    value = project(manifest, status, progress, node_id=identity["node_id"], now=now_ms(),
-                    mining=opts.mining, pending=pending, readonly=readonly)
+    context = dict(node_id=identity["node_id"], now=now_ms(), mining=opts.mining, pending=pending, readonly=readonly)
+    try:
+        value = project(manifest, status, progress, **context)
+    except ObservationError as error:
+        if not supplemental or progress is None or str(error) not in ("OBSERVATION_STALE", "OBSERVATION_UNAVAILABLE"):
+            raise
+        # Revalidate the lifecycle on its own. Never carry stale heights over,
+        # or discard an identity, generation or clock mismatch.
+        value = project(manifest, status, None, **context)
     if first:
         atomic_json(path, identity, 0o600)
     return value

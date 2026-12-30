@@ -154,10 +154,22 @@ async fn whoami(State(app): State<Shared>, headers: HeaderMap) -> Response {
     }
 }
 
-async fn snapshot(State(app): State<Shared>) -> Response {
+async fn snapshot(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    use crate::snapshot::{V1, V2};
     let source = app.source.clone();
     match tokio::task::spawn_blocking(move || source.read()).await {
-        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Ok(mut value)) => {
+            if value["schema_version"] == V2
+                && unique(&headers, "x-usdbnode-accept-snapshot") != Some(V2)
+            {
+                // Old clients require the original closed schema, including on a failed probe.
+                if let Some(fields) = value.as_object_mut() {
+                    fields.remove("diagnostic");
+                }
+                value["schema_version"] = json!(V1);
+            }
+            Json(value).into_response()
+        }
         Ok(Err(e)) => {
             let (status, code, retry) = e.response();
             failure(status, code, retry)

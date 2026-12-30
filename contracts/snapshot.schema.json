@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "USDBNode authorized read projection v1",
+  "title": "USDBNode authorized read projections v1 and v2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -19,7 +19,17 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "usdbnode.snapshot.v1"
+      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2"]
+    },
+    "diagnostic": {
+      "enum": [
+        "RESOURCE_INVALID",
+        "RESOURCE_UNAVAILABLE",
+        "BITCOIN_RPC_TIMEOUT",
+        "BITCOIN_PROBE_TIMEOUT",
+        "BITCOIN_UNAVAILABLE",
+        "COLLECTION_TIMEOUT"
+      ]
     },
     "node_id": {
       "type": "string",
@@ -188,6 +198,45 @@
     }
   },
   "allOf": [
+    {
+      "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v1"}}},
+      "then": {"not": {"required": ["diagnostic"]}},
+      "else": {
+        "required": ["diagnostic"],
+        "properties": {
+          "incident": {"enum": ["clear", "unknown"]},
+          "mining": {
+            "properties": {
+              "state": {"const": "UNKNOWN"},
+              "work_available": {"type": "null"}
+            }
+          }
+        },
+        "if": {"properties": {"diagnostic": {"enum": ["RESOURCE_INVALID", "RESOURCE_UNAVAILABLE"]}}},
+        "then": {"properties": {"state": {"const": "blocked"}}},
+        "else": {
+          "properties": {"state": {"enum": ["unknown", "degraded"]}},
+          "if": {"properties": {"diagnostic": {"not": {"const": "COLLECTION_TIMEOUT"}}}},
+          "then": {
+            "properties": {
+              "bitcoin_history": {"const": "unknown"},
+              "components": {
+                "properties": {
+                  "bitcoin": {
+                    "properties": {
+                      "state": {"const": "unknown"},
+                      "current": {"type": "null"},
+                      "target": {"type": "null"},
+                      "consensus_ready": {"type": "null"}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": {

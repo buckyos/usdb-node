@@ -42,6 +42,8 @@ const issues: Record<string, string> = {
   TLS_FAILED: '节点证书验证失败，请核对私网端点、证书及系统时间。',
   CA_MISMATCH: '节点证书与指纹不符，已阻止连接。',
   OBSERVATION_UNAVAILABLE: '已配对，暂时没有可用观测。请检查采集器。',
+  PROBE_TIMEOUT: '节点状态采集超时，暂时无法读取进度。请检查主机上的 Docker 和 RPC 响应时间。',
+  UNSUPPORTED_VERSION: '快照版本不兼容，请核对采集器、配对服务和应用版本。',
   OBSERVATION_STALE: '节点观测已过期。请检查采集器。',
   NODE_OFFLINE: '无法连接节点，请检查 OOD 到节点的私网路由。',
   RATE_LIMITED: '查询过于频繁，请稍后重试。',

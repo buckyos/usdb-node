@@ -9,7 +9,7 @@
 | `POST /api/v1/login` | 仅同源 JSON 请求体，唯一字段 `ticket`。成功设置 HttpOnly Cookie 并返回本标签页的 `proof` |
 | `GET /api/v1/session` | 返回 mode、subject、expires_in 和本机服务允许的权限上限。实际范围看快照的 scopes |
 | `GET /api/v1/connections` | 仅有一条记录，包含 id、alias 和 mode |
-| `GET /api/v1/connections/local/snapshot` | 校验快照后返回 v1 白名单字段。管理进程首次读取有效快照后固定节点和网络身份 |
+| `GET /api/v1/connections/local/snapshot` | 校验快照后按协商版本返回白名单字段。管理进程首次读取有效快照后固定节点和网络身份 |
 | `POST /api/v1/logout` | 服务端注销会话并清空 Cookie，返回 204 |
 
 除登录外，上述请求同时需要 Cookie 和 `X-USDBNode-Proof` 请求头。POST 必须携带匹配的 Origin。拒绝查询参数。节点 CLI、旧控制台和 Explorer 不提供这些接口。
@@ -25,7 +25,7 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 | `POST /api/v1/pairings/preview` | 只校验 invitation 中的私网目标、网络、期限、范围及节点 CA 指纹。无出站连接，不消费邀请 |
 | `POST /api/v1/pairings` | 仅限获准的实例所有者。请求体含一次性 invitation、确认的 ca_sha256 和选择的 scopes，返回 202、局部申请 ID、请求指纹、失效时间和最小轮询间隔 |
 | `GET /api/v1/pairings/{id}` | 仅创建者查看本地申请，状态为 pending、approved、active、denied、expired、cancelled 或 revoked。申请与连接使用同一 App 本地 ID |
-| `GET /api/v1/connections/{id}/snapshot` | 读取当前授权的 [v1 快照](../contracts/examples/ready.json)。校验响应主体、网络与时效，检查返回 scopes 是当前绑定允许的子集 |
+| `GET /api/v1/connections/{id}/snapshot` | 读取当前授权的[节点快照](../contracts/examples/ready.json)。校验响应主体、网络与时效，检查返回 scopes 是当前绑定允许的子集 |
 | `POST /api/v1/connections/{id}/disconnect` | `revoke` 请求节点撤销本连接，`forget` 只删除本地绑定。分别报告 `revoked` 或 `local_only`，后者不能显示为节点端撤销成功 |
 
 同源连接 ID 是按主体隔离的随机引用，节点 ID 是主机管理实例的稳定标识。Linux 默认一条本地连接，不向本地连接提供解除远程授权的错误入口。本机创建邀请、审批、列出授权和强制撤销走运维账号的 Unix socket，独立于 App 会话。
@@ -44,7 +44,17 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 
 ## 状态投影
 
-`usdbnode.snapshot.v1` 是主机侧重新构造的有限白名单。禁止透传上游 JSON，未知字段和范围拒绝。最大 256 KiB，要求 JSON 唯一键，计数与高度限非负安全整数，超范围或缺失按未知处理，不截断。客户端按 capabilities 选择共同支持的版本，字段集合变化需增加可协商版本。没有共同版本返回不兼容，禁止猜测性解析。
+主机按[快照契约](../contracts/snapshot.schema.json)重建有限白名单。禁止透传上游 JSON，未知字段和范围拒绝。最大 256 KiB，要求 JSON 唯一键，计数与高度限非负安全整数，超范围或缺失按未知处理，不截断。
+
+普通快照始终使用 `usdbnode.snapshot.v1`。有诊断信息时，采集器写入 `usdbnode.snapshot.v2`，仅新增必填的 `diagnostic` 枚举。能力查询保留 `version` 为 v1，另用 `versions` 列出支持的版本。每次 GET 快照时，支持两版的客户端发送 `X-USDBNode-Accept-Snapshot: usdbnode.snapshot.v2`。节点读取服务、本机管理服务和 BuckyOS Worker 各自先校验输入，再对未声明 v2 的请求移除诊断字段并返回 v1。旧客户端仍能看到安全状态和可用高度。未知输入版本直接拒绝。
+
+| 诊断码 | 含义 |
+| --- | --- |
+| `BITCOIN_RPC_TIMEOUT`、`BITCOIN_PROBE_TIMEOUT`、`BITCOIN_UNAVAILABLE` | 分别为 RPC 超时、宿主采样程序超时和其他观测不可用。Bitcoin 高度和历史验证均未知 |
+| `COLLECTION_TIMEOUT` | monitor 明确标记整轮超时且有部分结果。保留当轮已取得的组件数据，不根据缺失的高度推断节点重启 |
+| `RESOURCE_INVALID`、`RESOURCE_UNAVAILABLE` | 数据配置已通过检查，但运行资源检查未通过或不可用。保留 blocked，独立展示可验证的进度 |
+
+诊断快照不能报告 ready 或正在挖矿。数据盘只读和深度重组事故优先。生命周期 READY 且进度为 SYNCING、IMPORTING 或 VERIFYING 时，若已确认入网、事故检查正常、至少一个组件在同步且没有未知或失败组件，页面显示同步中。
 
 | 输入 | 用途 | 不可推断的结论 |
 | --- | --- | --- |

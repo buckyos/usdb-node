@@ -173,6 +173,34 @@ class Pairing(PairingLab):
         with self.assertRaisesRegex(w.Fault, "UNSAFE_SOURCE"):
             self.client.snapshot(row)
 
+    def test_diagnostics_are_negotiated_without_repairing_or_expanding_scopes(self):
+        row = self.activate()
+        self.data.update(schema_version=w.DIAGNOSTICS, diagnostic="RESOURCE_INVALID", state="blocked")
+        self.data["mining"].update(state="UNKNOWN", work_available=None)
+        self.write()
+        data = self.client.snapshot(row)
+        self.assertEqual(data["diagnostic"], "RESOURCE_INVALID")
+        self.assertNotIn("mining", data)
+        self.assertEqual(data["scopes"], w.READ)
+        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS])
+        original = http.client.HTTPSConnection.request
+
+        def legacy(connection, method, path, body, headers):
+            headers.pop(w.ACCEPT_SNAPSHOT)
+            return original(connection, method, path, body, headers)
+
+        with patch.object(http.client.HTTPSConnection, "request", legacy):
+            old = self.client.snapshot(row)
+        self.assertEqual(old["schema_version"], w.VERSION)
+        self.assertNotIn("diagnostic", old)
+        self.assertEqual(old["components"], data["components"])
+        self.assertEqual(old["state"], "blocked")
+        for code, expected in (("PROBE_TIMEOUT", "PROBE_TIMEOUT"), ("OBSERVATION_STALE", "OBSERVATION_STALE"),
+                               ("PRIVATE", "INVALID_OBSERVATION")):
+            w.save(self.source, w.encode(dict(error=code)))
+            with self.assertRaisesRegex(w.Fault, expected):
+                self.client.snapshot(row)
+
     def test_expired_invite(self):
         with patch.object(w, "now", return_value=w.now() + w.TTL + 1):
             with self.assertRaisesRegex(w.Fault, "INVITATION_EXPIRED"):

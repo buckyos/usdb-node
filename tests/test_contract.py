@@ -65,6 +65,23 @@ class TestSnapshot(unittest.TestCase):
                 self.assertFalse(self.validator.is_valid(obj))
                 del target["access_token"]
 
+    def test_diagnostic_requires_negotiated_version_and_consistent_state(self):
+        sample = dict(example("ready"), diagnostic="RESOURCE_INVALID", state="blocked")
+        self.assertFalse(self.validator.is_valid(sample))
+        sample["schema_version"] = "usdbnode.snapshot.v2"
+        self.validator.validate(sample)
+        for changes in (dict(state="ready"), dict(incident="DATA_READ_ONLY"), dict(diagnostic="SECRET"),
+                        dict(diagnostic="BITCOIN_PROBE_TIMEOUT", state="unknown"),
+                        dict(scopes=["node.read", "mining.read"], mining=example("mining")["mining"])):
+            self.assertFalse(self.validator.is_valid(dict(sample, **changes)))
+        sample.update(state="unknown", diagnostic="COLLECTION_TIMEOUT")
+        self.validator.validate(sample)
+        sample["components"]["bitcoin"].update(state="unknown", current=None, target=None)
+        sample.update(bitcoin_history="unknown", diagnostic="BITCOIN_RPC_TIMEOUT")
+        self.validator.validate(sample)
+        del sample["diagnostic"]
+        self.assertFalse(self.validator.is_valid(sample))
+
     def test_unknown_evidence_cannot_mean_ready(self):
         obj = example("ready")
         for changes in ({"incident": "unknown"}, {"incident": "DEEP_REORG_HALTED"},

@@ -149,6 +149,12 @@ def observe(path):
             data = w.parse(f.read(w.LIMIT + 1))
     except OSError:
         raise w.Fault("OBSERVATION_UNAVAILABLE", 503) from None
+    if isinstance(data, dict) and "error" in data:
+        code = data["error"]
+        if code in ("PROBE_TIMEOUT", "OBSERVATION_STALE", "OBSERVATION_UNAVAILABLE",
+                    "INVALID_TIMESTAMP", "BINDING_MISMATCH", "UNSAFE_SOURCE", "UNSUPPORTED_VERSION"):
+            raise w.Fault(code, 503)
+        raise w.Fault("INVALID_OBSERVATION", 502)
     w.snapshot_check(data)
     w.require(
         data["served_at_ms"] <= time.time_ns() // 1_000_000, "INVALID_TIMESTAMP", 503
@@ -544,6 +550,7 @@ class Reader:
                     expires_at=req["expires_at"],
                     scopes=data["scopes"],
                     version=w.VERSION,
+                    versions=[w.VERSION, w.DIAGNOSTICS],
                 )
             w.require(row["status"] == "active", "NOT_ACTIVE", 403)
             data["served_at_ms"] = time.time_ns() // 1_000_000
@@ -560,7 +567,11 @@ class PrivateHTTP(w.Handler):
             ("POST", "/node/v1/revoke-self"),
         }:
             w.require(body is None or body == {})
-            return reader.business(self.path, peer)
+            accepted = self.single(w.ACCEPT_SNAPSHOT)
+            status, data = reader.business(self.path, peer)
+            if self.path == "/node/v1/snapshot":
+                data = w.negotiate(data, accepted)
+            return status, data
         if self.command == "POST" and self.path in (
             "/pair/v1/claims",
             "/pair/v1/result",
