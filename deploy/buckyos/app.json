@@ -2,10 +2,10 @@
   "schema_version": 1,
   "did": "did:bns:usdbnode.alice",
   "name": "usdbnode",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "owner": "did:bns:alice",
   "author": "did:bns:alice",
-  "show_name": "USDBNode",
+  "show_name": "USDB Node",
   "categories": ["dapp"],
   "permissions": [],
   "window": { "mobile_header": "standard" },
@@ -21,7 +21,7 @@
     }
   },
   "presentation": {
-    "title": { "zh-CN": "USDBNode", "en": "USDBNode" },
+    "title": { "zh-CN": "USDB Node", "en": "USDB Node" },
     "summary": { "zh-CN": "连接已有 USDB 节点，查看同步、组件和挖矿状态。" },
     "description": {},
     "icons": {},

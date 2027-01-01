@@ -18,7 +18,6 @@ aside { background: #202b49; color: white; font-size: 13px }
 header { background: white; border-bottom: 1px solid var(--edge) }
 .top { min-height: 81px; gap: 42px }
 .logo { font-size: 23px; font-weight: 710; letter-spacing: -.8px; gap: 10px }
-.logo img { border-radius: 50% }
 nav { gap: 4px }
 nav button { font-size: 14px; padding: 8px 14px; border: 0; color: #55637f }
 nav button[aria-current] { background: #eef0ff; color: var(--accent) }

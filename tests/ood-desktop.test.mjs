@@ -24,7 +24,7 @@ test('Desktop launches the real console with a #bfp nonce and renews snapshots',
       const u = new URL(route.request().url())
       if (u.origin === origin) return route.fulfill({ contentType: 'text/html', body: `
         <div data-testid="desktop-taskbar"><button data-testid="taskbar-all-apps">Apps</button></div>
-        <button data-testid="all-apps-item-usdbnode" onclick="document.querySelector('iframe').src='${app}/#bfp=11ee-1234'">USDBNode</button>
+        <button data-testid="all-apps-item-usdbnode" onclick="document.querySelector('iframe').src='${app}/#bfp=11ee-1234'">USDB Node</button>
         <iframe height="680" width="890"></iframe>` })
       if (u.origin !== app) return route.abort()
       const path = u.pathname

@@ -35,7 +35,7 @@ export function Onboarding({ connect, http }: { connect: () => void; http?: () =
       <div className="welcome">
         <img src="/node.svg" alt="" />
         <div className="status">
-          <Network size={17} /> USDBNode · 快速开始
+          <Network size={17} /> USDB Node · 快速开始
         </div>
         <h1 id="welcome">连接你的 USDB 节点</h1>
         <p>在这里查看同步进度、服务状态和磁盘健康。节点在 Linux 主机上独立运行。</p>

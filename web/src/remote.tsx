@@ -637,7 +637,7 @@ function Console() {
         <div className="frame">
           <div className="brand">
             <img width="34" height="34" src="/usdb.png" alt="" />
-            USDBNode
+            USDB Node
           </div>
           {paired && (
             <nav aria-label="节点管理">
@@ -744,7 +744,7 @@ function Console() {
             )}
           </section>
         )}
-        <footer>USDBNode　·　只读连接，查看状态不会触发节点操作</footer>
+        <footer>USDB Node　·　只读连接，查看状态不会触发节点操作</footer>
       </main>
     </>
   )

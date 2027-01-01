@@ -58,7 +58,7 @@ async function main() {
       const checkSource = async () => checkTarget(await gateway(), cfg, pkg, action === 'verify' ? sha256 : previous)
       const checkLive = async () => checkTarget(await gateway(), cfg, pkg, sha256)
       await checkSource()
-      console.log('USDBNode', intent, version, cfg.zone, cfg.owner, pkg.digest,
+      console.log('USDB Node', intent, version, cfg.zone, cfg.owner, pkg.digest,
         pkg.signer ? '作者签名已验证' : '未签名私有包', '权限 0')
       const sdk = await import('/opt/buckyos/libexec/buckyos-tool/dist/node.mjs')
       requireCheck(typeof sdk.VerifyHubClient === 'function', 'SDK_MISSING')
@@ -80,7 +80,7 @@ async function main() {
         record(value) {
           result = value
           receipt({ action, version, ...value, tempRemoved: false })
-          console.log('USDBNode', value.stage)
+          console.log('USDB Node', value.stage)
         },
         async login() {
           browser = await desktop(cfg, signal)
@@ -144,7 +144,7 @@ function safeError(error) {
 }
 
 main().catch(error => {
-  console.error('USDBNode 未完成', safeError(error))
+  console.error('USDB Node 未完成', safeError(error))
   console.error('请先核对 receipt 和目标实例，勿重复提交。')
   process.exitCode = 1
 })

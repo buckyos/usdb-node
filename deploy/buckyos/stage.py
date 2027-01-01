@@ -1,6 +1,7 @@
 """Assemble an offline standard Worker source tree for buckyos pikg build."""
 
 import argparse
+from base64 import b64encode
 import importlib.metadata
 import json
 import re
@@ -40,6 +41,11 @@ def stage(args):
     meta.mkdir()
     shutil.copyfile(HERE / "pikg.json", meta / "pikg.json")
     app = json.loads((HERE / "app.json").read_bytes())
+    # Desktop renders this before there is an authenticated Worker session.
+    icon = (ROOT / "assets/app-icons/svg/usdb-node.svg").read_bytes()
+    app["presentation"]["links"]["app_icon_url"] = (
+        "data:image/svg+xml;base64," + b64encode(icon).decode("ascii")
+    )
     app["owner"] = app["author"] = "did:bns:" + args.owner
     app["did"] = "did:bns:usdbnode." + args.owner
     write(meta / "app.json", app)

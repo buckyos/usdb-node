@@ -1,5 +1,6 @@
 """Validate the staged Worker in an interpreter without site-packages."""
 
+from base64 import b64decode
 import importlib.util
 import json
 import os
@@ -69,6 +70,18 @@ class WorkerPackage(unittest.TestCase):
                 policy,
             )
             app = json.loads((root / "dapp_meta/app.json").read_bytes())
+            self.assertEqual(app["show_name"], "USDB Node")
+            self.assertEqual(set(app["presentation"]["title"].values()), {"USDB Node"})
+            mime, data = app["presentation"]["links"]["app_icon_url"].split(",", 1)
+            self.assertEqual(mime, "data:image/svg+xml;base64")
+            self.assertEqual(
+                b64decode(data, validate=True),
+                (ROOT / "assets/app-icons/svg/usdb-node.svg").read_bytes(),
+            )
+            self.assertEqual(
+                (root / "dist/web/usdb.png").read_bytes(),
+                (ROOT / "assets/app-icons/png/usdb-node-256.png").read_bytes(),
+            )
             self.assertEqual(app["permissions"], [])
             self.assertFalse(
                 app["service_config_tips"]["service_endpoints"]["www"]["expose"][

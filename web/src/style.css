@@ -6,7 +6,6 @@ header { background: white; border-bottom: 1px solid var(--edge) }
 header .frame, .brand, nav, .tools, button, .context, h2, .status, .hero { display: flex; align-items: center; gap: 10px }
 header .frame { min-height: 80px; flex-wrap: wrap }
 .brand { font-size: 23px; font-weight: 720; letter-spacing: -.8px }
-.brand img { border-radius: 50% }
 .mode { margin-left: auto; font-size: 13px; color: var(--muted) }
 nav { margin-left: 30px; gap: 3px }
 .tools { gap: 4px }

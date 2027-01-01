@@ -139,7 +139,7 @@ function Console() {
         <div className="frame">
           <div className="brand">
             <img width="34" height="34" src="/usdb.png" alt="" />
-            USDBNode
+            USDB Node
           </div>
           {signedIn && (
             <nav aria-label="节点管理">
@@ -205,7 +205,7 @@ function Console() {
             <p role="status">正在读取本机观测…</p>
           )}
           <footer>
-            USDBNode <i>·</i> 每 15 秒读取一次，页面刷新不会触发节点操作
+            USDB Node <i>·</i> 每 15 秒读取一次，页面刷新不会触发节点操作
           </footer>
         </main>
       )}
