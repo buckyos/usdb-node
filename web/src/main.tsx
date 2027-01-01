@@ -78,7 +78,6 @@ function Console() {
   const [data, setData] = useState<Snapshot>()
   const [issue, setIssue] = useState<RequestError>()
   const [busy, setBusy] = useState(false)
-  const [hidden, setHidden] = useState(document.hidden)
   const inflight = useRef<AbortController | undefined>(undefined)
   const expiry = useRef<number | undefined>(undefined)
 
@@ -120,28 +119,19 @@ function Console() {
   }, [])
   useEffect(() => {
     if (!signedIn) return
-    function visibility() {
-      const hide = document.hidden || !document.hasFocus()
-      setHidden(hide)
-      if (hide) clear()
-      else void refresh()
+    function refreshVisible() {
+      if (!document.hidden) void refresh()
     }
-    const interval = window.setInterval(() => {
-      if (!document.hidden && document.hasFocus()) void refresh()
-    }, 15_000)
-    document.addEventListener('visibilitychange', visibility)
-    window.addEventListener('focus', visibility)
-    window.addEventListener('blur', visibility)
-    visibility()
+    const interval = window.setInterval(refreshVisible, 15_000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    refreshVisible()
     return () => {
       inflight.current?.abort()
       window.clearTimeout(expiry.current)
       window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', visibility)
-      window.removeEventListener('focus', visibility)
-      window.removeEventListener('blur', visibility)
+      document.removeEventListener('visibilitychange', refreshVisible)
     }
-  }, [signedIn, clear, refresh])
+  }, [signedIn, refresh])
 
   return (
     <>
@@ -196,9 +186,7 @@ function Console() {
         />
       ) : (
         <main className="frame">
-          {hidden ? (
-            <p>已隐藏节点信息，返回页面后重新读取。</p>
-          ) : issue ? (
+          {issue ? (
             <section className="panel error" role="alert">
               <Unplug />
               <h1>暂时无法确认节点状态</h1>

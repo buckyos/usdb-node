@@ -225,6 +225,7 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
         <h1>{tabs[tab]}</h1>
         <span>
           {n.bundle} <i>·</i> Chain ID {n.chain_id}
+          {remote && <> <i>·</i> 节点 {s.node_id.slice(-8)}</>}
         </span>
       </div>
       {(tab === 'overview' || danger || (tab === 'services' && s.diagnostic)) && (

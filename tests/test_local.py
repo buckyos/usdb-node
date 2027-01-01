@@ -224,6 +224,8 @@ class LocalTests(unittest.TestCase):
             page.fill("#ticket", self.ticket)
             page.click("button[type=submit], form button")
             page.get_by_text("节点已入网，可以使用").wait_for()
+            page.evaluate("window.dispatchEvent(new Event('blur'))")
+            self.assertTrue(page.locator(".hero").is_visible())
             page.reload()
             page.get_by_text("154,516", exact=True).first.wait_for()
             for width in (1280, 390, 320):

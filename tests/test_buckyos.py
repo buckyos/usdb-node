@@ -358,6 +358,112 @@ class AppTest(unittest.TestCase):
         sync_playwright and WEB.is_dir(),
         "Build the App and install Playwright to run browser checks",
     )
+    def test_browser_node_settings(self):
+        # The production Worker currently pins a single HTTPS endpoint. Model
+        # two authorized bindings to exercise the UI, without adding a host.
+        rows = [
+            dict(id=digit * 32, alias="usdb-testnet-v1 · " + digit * 8,
+                 status="active", expires_at=w.now() + 600, last_contact=w.now() - 30 + last)
+            for digit, last in (("a", 10), ("b", 20))
+        ]
+        reads = []
+
+        def respond(method, path, body):
+            self.assertEqual(method, "GET")
+            if path == "connections":
+                return 200, rows
+            key = path.split("/")[1]
+            self.assertIn(key, [row["id"] for row in rows if row["status"] == "active"])
+            reads.append(key)
+            sample = json.loads((ROOT / "contracts/examples/ready.json").read_bytes())
+            sample.update(node_id="node_" + key, observed_at_ms=w.now() * 1000, served_at_ms=w.now() * 1000)
+            return 200, sample
+
+        with patch.object(self.connections, "route", side_effect=respond), sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("USDBNODE_TEST_CHROMIUM") or None)
+            try:
+                page = browser.new_page(viewport=dict(width=1120, height=780))
+                page.set_default_timeout(5000)
+                self.gateway(page)
+                page.goto("https://" + HOST + "/")
+                page.locator(".hero").wait_for()
+                self.assertEqual(reads, ["b" * 32])
+                self.assertNotIn("我的节点", page.inner_text("body"))
+                settings = page.get_by_role("button", name="节点设置")
+                settings.click()
+                self.assertIn("bbbbbbbb", page.locator(".connection[aria-current]").inner_text())
+                if folder := os.environ.get("USDBNODE_TEST_SCREENSHOTS"):
+                    Path(folder).mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=Path(folder) / "node-settings.png")
+                page.get_by_role("button", name="仅从本地移除").click()
+                page.get_by_role("button", name="取消", exact=True).click()
+                held = []
+                page.route("**/snapshot", lambda route: held.append(route))
+                with page.expect_request("**/snapshot"):
+                    page.locator(".connection").filter(has_text="aaaaaaaa").click()
+                self.assertFalse(page.locator(".hero").is_visible())
+                self.assertNotIn("bbbbbbbb", page.inner_text("body"))
+                held.pop().fallback()
+                page.unroute("**/snapshot")
+                page.locator(".hero").wait_for()
+                self.assertEqual(page.evaluate("localStorage.getItem('usdbnode.default')"), "a" * 32)
+                page.reload()
+                page.locator(".hero").wait_for()
+                self.assertEqual(reads, ["b" * 32, "a" * 32, "a" * 32])
+                settings.click()
+                page.get_by_role("button", name="添加节点").click()
+                page.locator(".getting-started").wait_for()
+                page.get_by_role("button", name="已有邀请，连接节点").click()
+                page.locator("#invite").wait_for()
+                page.get_by_role("button", name="返回接入指引").click()
+                page.get_by_role("button", name="返回节点").click()
+                page.locator(".hero").wait_for()
+                # Losing focus or briefly hiding a tab is not a logout. An
+                # actual session failure must still remove data on resume.
+                page.evaluate("""() => {
+                    Object.defineProperty(document, 'hidden', {value:true, configurable:true})
+                    document.dispatchEvent(new Event('visibilitychange'))
+                }""")
+                self.assertTrue(page.locator(".hero").is_visible())
+                self.verify.return_value = False
+                page.evaluate("""() => {
+                    delete document.hidden
+                    document.dispatchEvent(new Event('visibilitychange'))
+                }""")
+                page.get_by_text("请从 BuckyOS 桌面", exact=False).wait_for()
+                self.assertFalse(page.locator(".hero").is_visible())
+                self.verify.return_value = True
+                rows[0]["status"] = "revoked"
+                page.reload()
+                page.locator(".hero").wait_for()
+                self.assertEqual(reads[-1], "b" * 32)
+                # An embedded browser may forbid local preferences.
+                page.add_init_script("""Object.defineProperty(window, "localStorage", {
+                    get() { throw new DOMException("blocked", "SecurityError") }
+                })""")
+                page.reload()
+                page.locator(".hero").wait_for()
+                self.assertEqual(reads[-1], "b" * 32)
+                rows.clear()
+                page.reload()
+                page.locator(".getting-started").wait_for()
+                page.locator("summary").click()
+                page.get_by_text("usdb-node setup", exact=True).wait_for()
+                if folder := os.environ.get("USDBNODE_TEST_SCREENSHOTS"):
+                    page.screenshot(path=Path(folder) / "node-guide.png", full_page=True)
+                for width in (320, 390, 538, 860):
+                    page.set_viewport_size(dict(width=width, height=600))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                settings.click()
+                page.keyboard.press("Escape")
+                self.assertFalse(page.locator("dialog").is_visible())
+            finally:
+                browser.close()
+
+    @unittest.skipUnless(
+        sync_playwright and WEB.is_dir(),
+        "Build the App and install Playwright to run browser checks",
+    )
     def test_browser_refresh(self):
         from datetime import datetime, timedelta, timezone
 
@@ -377,9 +483,7 @@ class AppTest(unittest.TestCase):
                 start = datetime.now(timezone.utc)
                 page.clock.install(time=start)
                 page.goto("https://" + HOST + "/")
-                page.locator(".connection").wait_for()
-                page.clock.pause_at(start + timedelta(seconds=5))
-                page.locator(".connection").click()
+                page.clock.pause_at(start + timedelta(seconds=1))
                 hero = page.locator(".hero")
                 hero.wait_for()
                 # Normal renewal should update the content in place. Monitor
@@ -391,6 +495,8 @@ class AppTest(unittest.TestCase):
                         if (!hero.isConnected) window.removed = true
                     }).observe(document.body, {subtree: true, childList: true})
                 }""")
+                page.evaluate("window.dispatchEvent(new Event('blur'))")
+                self.assertTrue(hero.is_visible())
                 fixture.data["components"]["usdb_chain"].update(
                     current=154517, target=154517
                 )
@@ -450,7 +556,10 @@ class AppTest(unittest.TestCase):
                     page.locator("nav [aria-current]").inner_text(), "同步与网络"
                 )
                 page.get_by_role("button", name="维护", exact=True).click()
+                self.assertNotIn("连接授权", page.inner_text("body"))
+                page.get_by_role("button", name="节点设置").click()
                 page.get_by_text("连接授权", exact=True).wait_for()
+                page.keyboard.press("Escape")
                 # A changed desktop identity must not inherit the current data.
                 self.verify.return_value = False
                 page.get_by_role("button", name="刷新").click()
@@ -483,10 +592,12 @@ class AppTest(unittest.TestCase):
                 if screenshots := os.environ.get("USDBNODE_TEST_SCREENSHOTS"):
                     folder = Path(screenshots)
                     folder.mkdir(parents=True, exist_ok=True)
-                    page.get_by_text("连接第一个节点").wait_for()
+                    page.get_by_text("已有邀请，连接节点").wait_for()
                     page.screenshot(path=folder / "buckyos-intro.png", full_page=True)
-                page.get_by_text("连接第一个节点").click()
+                page.get_by_text("已有邀请，连接节点").click()
                 page.locator("#invite").fill(json.dumps(fixture.invite))
+                page.evaluate("window.dispatchEvent(new Event('blur'))")
+                self.assertEqual(page.locator("#invite").input_value(), json.dumps(fixture.invite))
                 page.get_by_text("核对邀请").click()
                 page.get_by_text(fixture.invite["ca_sha256"]).wait_for()
                 for width in (320, 390, 1200):
@@ -502,6 +613,8 @@ class AppTest(unittest.TestCase):
                 page.get_by_text("提交配对申请").click()
                 page.get_by_text("等待节点批准", exact=True).wait_for()
                 view = fixture.client.route("GET", "connections", None)[1][0]
+                page.get_by_text(view["fingerprint"], exact=True).wait_for()
+                page.reload()
                 page.get_by_text(view["fingerprint"], exact=True).wait_for()
                 fixture.approve(view)
                 page.get_by_role("navigation").wait_for()
@@ -599,18 +712,24 @@ class AppTest(unittest.TestCase):
                         page.screenshot(path=folder / f"resource-rebudget{suffix}.png", full_page=True)
                 page.set_viewport_size(dict(width=390, height=800))
                 page.evaluate("window.dispatchEvent(new Event('blur'))")
-                page.get_by_text("已隐藏节点信息", exact=False).wait_for()
+                self.assertTrue(page.locator(".hero").is_visible())
+                self.assertNotIn("已隐藏节点信息", page.inner_text("body"))
                 fixture.node.admin(dict(action="revoke", id=view["claim_id"]))
-                page.evaluate("window.dispatchEvent(new Event('focus'))")
+                page.get_by_role("button", name="刷新").click()
                 page.get_by_text("授权已失效", exact=False).wait_for()
                 self.assertFalse(page.locator(".hero").is_visible())
+                page.get_by_role("button", name="节点设置").click()
+                page.get_by_role("button", name="仅从本地移除").click()
+                page.get_by_role("button", name="确认移除").click()
+                page.locator(".getting-started").wait_for()
+                self.assertEqual(fixture.client.route("GET", "connections", None)[1], [])
                 # A separately provisioned HTTP origin uses the same verified
                 # Desktop session but never asks for a pairing invitation.
                 sample = self.provision_http()
                 sample.update(schema_version=w.RECOVERY, state="blocked", diagnostic="RESOURCE_INVALID",
                               recovery=recovery(action="up", active_services=[]))
                 page.reload()
-                page.locator(".connection").filter(has_text="需要登录票据").click()
+                page.get_by_role("button", name="用临时 HTTP 票据登录").click()
                 page.locator("#ticket").wait_for()
                 self.assertTrue(
                     page.get_by_text("usdbnode ticket", exact=True).is_visible()
@@ -643,11 +762,10 @@ class AppTest(unittest.TestCase):
                             [ticket, *session.values()],
                         )
                     )
+                    page.get_by_role("button", name="节点设置").click()
                     page.get_by_role("button", name="退出 HTTP 节点").click()
                     page.get_by_text("已退出 HTTP 节点。", exact=True).wait_for()
-                    page.locator(".connection").filter(
-                        has_text="需要登录票据"
-                    ).wait_for()
+                    page.get_by_role("button", name="用临时 HTTP 票据登录").wait_for()
                     self.assertFalse(page.locator(".hero").is_visible())
                 self.assertEqual(errors, [])
             finally:

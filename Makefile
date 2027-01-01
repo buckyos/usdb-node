@@ -15,4 +15,6 @@ test: build
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 	cargo test --locked
+	node tests/ood-delivery.test.mjs
+	node tests/ood-desktop.test.mjs
 	python3 -B -m unittest discover -s tests -v

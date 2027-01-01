@@ -1,0 +1,12 @@
+#!/bin/sh
+# Run on the OOD, next to the reviewed Cookbook pikg-delivery directory.
+set -eu
+umask 077
+cd -P "$(dirname "$0")"
+mkdir -p .usdbnode
+# Receipts are replaced atomically and can be read while the operator is logging in.
+if [ "$#" = 1 ] && [ "$1" = receipt ]; then
+    exec /usr/bin/cat .usdbnode/receipt.json
+fi
+exec /usr/bin/env -i HOME="$HOME" PATH=/opt/buckyos/tools/bin:/opt/buckyos/bin:/usr/bin:/bin \
+  /usr/bin/flock -n -E 3 -F .usdbnode/deploy.lock /opt/buckyos/tools/bin/node ./delivery.mjs "$@"
