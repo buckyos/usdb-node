@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 56 56" role="img">
+  <title>USDB Node</title>
+  <defs>
+    <linearGradient id="bg-node" x1="30%" y1="0%" x2="70%" y2="100%">
+      <stop stop-color="#745BDA"/>
+      <stop offset="1" stop-color="#674DCB"/>
+    </linearGradient>
+  </defs>
+  <rect width="56" height="56" rx="15.68" fill="url(#bg-node)"/>
+  <g fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19.6 18.3v15.3l3.45 3.5h9.9l3.45-3.5V18.3" stroke-width="2.65"/>
+    <path d="M19.6 32.2 12.6 39.2M36.4 23.8 43.4 16.8" stroke-width="2"/>
+    <g fill="white" stroke="none">
+      <circle cx="12.6" cy="39.2" r="2.4"/>
+      <circle cx="43.4" cy="16.8" r="2.4"/>
+    </g>
+  </g>
+</svg>
