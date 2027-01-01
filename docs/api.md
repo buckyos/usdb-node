@@ -49,17 +49,20 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 
 主机按[快照契约](../contracts/snapshot.schema.json)重建有限白名单。禁止透传上游 JSON，未知字段和范围拒绝。最大 256 KiB，要求 JSON 唯一键，计数与高度限非负安全整数，超范围或缺失按未知处理，不截断。
 
-基础快照使用 `usdbnode.snapshot.v1`。v2 增加必填的 `diagnostic` 枚举。v3 要求 `activity`，可同时携带诊断。v4 只用于阻断状态的资源恢复诊断，要求 `diagnostic` 和 `recovery`，可以没有进度样本。能力查询保留 `version` 为 v1，另用 `versions` 列出支持的版本。节点读取服务、本机管理服务和 BuckyOS Worker 各自先校验输入，再按请求能力返回投影。未知输入版本直接拒绝。
+基础快照使用 `usdbnode.snapshot.v1`。v2 增加必填的 `diagnostic` 枚举。v3 要求 `activity`，可同时携带诊断。v4 只用于阻断状态的资源恢复诊断，要求 `diagnostic` 和 `recovery`，可以没有进度样本。v5 携带独立监控的 `activity` 和 `disk`，仍允许同一份快照携带符合 v4 约束的资源恢复诊断。能力查询保留 `version` 为 v1，另用 `versions` 列出支持的版本。节点读取服务、本机管理服务和 BuckyOS Worker 各自先校验输入，再按请求能力返回投影。未知输入版本直接拒绝。
 
 新版客户端 GET 快照时同时声明以下能力，每个请求头保留独立的版本值。
 
 | 请求头 | 值 | 未声明时 |
 | --- | --- | --- |
+| `X-USDBNode-Accept-Disk` | `usdbnode.snapshot.v5` | 移除 `disk`，有恢复诊断时回退至 v4，否则回退至 v3 |
 | `X-USDBNode-Accept-Recovery` | `usdbnode.snapshot.v4` | 移除 `recovery`，有运行采样时回退至 v3，否则回退至 v2 |
 | `X-USDBNode-Accept-Activity` | `usdbnode.snapshot.v3` | 移除 `activity`，有诊断时回退至 v2，否则回退至 v1 |
 | `X-USDBNode-Accept-Snapshot` | `usdbnode.snapshot.v2` | v2 移除诊断，回退至 v1 |
 
 逐级降级时保持原有状态、时间和授权范围。新客户端仍可读取旧端点。节点文件读取端需要在采集器之前升级。
+
+`disk` 只读取独立监控 `usdb-node-monitor:v2` 的 `disk_health`，使用现有 `node.read`。有效范围为宿主机本次启动内最近 24 小时。可用时只传采样时间、四种错误的计数和截断标志，采集失败时只传采样时间和固定原因枚举。没有原始日志、设备名、路径或上游提示。超过 180 秒或时间不可信时单独降为 `stale`，未运行显示 `inactive`。旧工具包未提供该证据时保持原快照版本。维护页展示采样范围与状态，概览在有错误、不可用或过期时提醒。磁盘日志不参与节点就绪或停机决策。
 
 `recovery` 只取自本轮 `checks.resources.recovery`，独立监控仅补充进度。读权限可见原容量和当前有效内存（字节）、控制器状态、固定服务名列表、原因和动作枚举。列表缺失表示状态未知，空列表表示没有活动容器。仅当工具包确认新预算可行、当前容量下降且容器清单有效时，`RESOURCE_REBUDGET_REQUIRED` 才允许显示 `stop_then_up` 或 `up`。容量不足、切换未完成、配置无效或容器清单不可用只能显示 `review`。本地化操作提示由页面生成，快照中不传递命令、容器 ID、环境变量或原始错误。只读磁盘、持久事故或升级未完成时不提供资源恢复步骤。
 

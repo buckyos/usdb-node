@@ -96,6 +96,21 @@ class TestSnapshot(unittest.TestCase):
                        dict(command="private")):
             self.assertFalse(self.validator.is_valid(dict(sample, recovery=recovery(**change))))
 
+    def test_disk_requires_monitor_and_cannot_export_raw_records_or_stale_counts(self):
+        sample = dict(example("ready"), schema_version="usdbnode.snapshot.v5",
+                      activity=dict(source="monitor", duration_ms=1, lifecycle_ms=1, processes={}))
+        self.assertFalse(self.validator.is_valid(sample))
+        disk = dict(status="available", at_ms=1, counts={"filesystem_read_only": 1}, truncated=False)
+        for valid in (disk, dict(status="stale"), dict(status="inactive"),
+                      dict(status="unavailable", at_ms=1, reason="JOURNAL_PERMISSION")):
+            self.validator.validate(dict(sample, disk=valid))
+        for change in (dict(message="private"), dict(reason="JOURNAL_PERMISSION"), dict(status="stale"),
+                       dict(counts={"io_error": 129}), dict(counts={}, truncated=True), dict(counts={"secret": 1}),
+                       dict(status="unavailable")):
+            self.assertFalse(self.validator.is_valid(dict(sample, disk=dict(disk, **change))))
+        self.assertFalse(self.validator.is_valid(dict(sample, disk=disk, schema_version="usdbnode.snapshot.v3")))
+        self.assertFalse(self.validator.is_valid(dict(sample, disk=disk, activity=dict(sample["activity"], source="cli"))))
+
     def test_activity_is_closed_and_versioned(self):
         info = dict(source="monitor", duration_ms=2200, lifecycle_ms=2100,
                     processes=dict(bitcoin=dict(state="running", health="healthy", restarts=1)),

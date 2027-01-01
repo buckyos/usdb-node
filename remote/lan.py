@@ -68,6 +68,7 @@ def exchange(ip, path, session=None, ticket=None, *, ood_ipv4=None):
     if path == "connections/local/snapshot":
         headers[w.ACCEPT_ACTIVITY] = w.ACTIVITY
         headers[w.ACCEPT_RECOVERY] = w.RECOVERY
+        headers[w.ACCEPT_DISK] = w.DISK
     if session:
         headers.update(
             {"Cookie": session["cookie"], "X-USDBNode-Proof": session["proof"]}

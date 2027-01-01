@@ -60,7 +60,16 @@ export type ActivityReport = {
   }>>
 }
 
+export type JournalReason = 'JOURNAL_UNSUPPORTED' | 'JOURNAL_PERMISSION' | 'JOURNAL_TIMEOUT'
+  | 'JOURNAL_MISSING' | 'JOURNAL_INCOMPLETE' | 'JOURNAL_OUTPUT_LIMIT' | 'JOURNAL_UNAVAILABLE'
+export type DiskError = 'io_error' | 'ata_link_error' | 'filesystem_error' | 'filesystem_read_only'
+export type DiskObservation =
+  | { status: 'available'; at_ms: number; counts: Partial<Record<DiskError, number>>; truncated: boolean }
+  | { status: 'unavailable'; at_ms: number; reason: JournalReason }
+  | { status: 'inactive' | 'stale' }
+
 export interface Snapshot {
+  disk?: DiskObservation
   activity?: ActivityReport
   recovery?: {
     reason: 'RESOURCE_REBUDGET_REQUIRED' | 'RESOURCE_TRANSITION_PENDING' |
@@ -119,6 +128,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     headers.set('X-USDBNode-Accept-Snapshot', 'usdbnode.snapshot.v2')
     headers.set('X-USDBNode-Accept-Activity', 'usdbnode.snapshot.v3')
     headers.set('X-USDBNode-Accept-Recovery', 'usdbnode.snapshot.v4')
+    headers.set('X-USDBNode-Accept-Disk', 'usdbnode.snapshot.v5')
   }
   if (init.body) headers.set('Content-Type', 'application/json')
   const proof = sessionStorage.getItem(key)
@@ -158,7 +168,7 @@ export async function observe(signal: AbortSignal) {
   const response = await request<Snapshot>('connections/local/snapshot', {
     signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
   })
-  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2', 'usdbnode.snapshot.v3', 'usdbnode.snapshot.v4'].includes(response.schema_version))
+  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2', 'usdbnode.snapshot.v3', 'usdbnode.snapshot.v4', 'usdbnode.snapshot.v5'].includes(response.schema_version))
     throw new RequestError('UNSUPPORTED_VERSION')
   if (
     response.served_at_ms < response.observed_at_ms ||

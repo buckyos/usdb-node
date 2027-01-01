@@ -149,6 +149,46 @@ RESOURCE_SERVICES = ("btc-node", "balance-history", "usdb-indexer", "usdb-chain"
                      "usdb-chain-init", "paired-checkpoint-recovery")
 
 
+JOURNAL_REASONS = ("JOURNAL_UNSUPPORTED", "JOURNAL_PERMISSION", "JOURNAL_TIMEOUT", "JOURNAL_MISSING",
+                   "JOURNAL_INCOMPLETE", "JOURNAL_OUTPUT_LIMIT", "JOURNAL_UNAVAILABLE")
+DISK_ERRORS = ("io_error", "ata_link_error", "filesystem_error", "filesystem_read_only")
+
+
+def disk_observation(progress, now):
+    """A journal window is independent of service readiness. Never project free text."""
+    monitor = progress.get("monitor")
+    if not isinstance(monitor, dict) or monitor.get("schema_version") != "usdb-node-monitor:v2":
+        return None
+    sample = monitor.get("disk_health")
+    if not isinstance(sample, dict):
+        return None
+    state = sample.get("status")
+    if monitor.get("state") not in ("running", "degraded") or state in (
+            "disabled", "stopped", "interrupted", "failed", "not_started"):
+        return dict(status="inactive")
+    at = number(sample.get("at_ms"))
+    if state == "stale" or not at or not 0 <= now - at <= 180_000:
+        return dict(status="stale")
+    if state == "unavailable":
+        code = sample.get("reason_code")
+        return dict(status=state, at_ms=at, reason=code if code in JOURNAL_REASONS else "JOURNAL_UNAVAILABLE")
+    incomplete = dict(status="unavailable", at_ms=at, reason="JOURNAL_INCOMPLETE")
+    entries = sample.get("errors")
+    if (state != "available" or sample.get("scope") != "host_current_boot" or sample.get("window_ms") != 86400000
+            or type(sample.get("truncated")) is not bool or not isinstance(entries, list)
+            or len(entries) > len(DISK_ERRORS) or (not entries and sample["truncated"])):
+        return incomplete
+    counts = {}
+    for item in entries:
+        if not isinstance(item, dict) or item.get("code") not in DISK_ERRORS or item["code"] in counts:
+            return incomplete
+        count = number(item.get("count"))
+        if not count or count > 128:
+            return incomplete
+        counts[item["code"]] = count
+    return dict(status=state, at_ms=at, counts=counts, truncated=sample["truncated"])
+
+
 def resource_recovery(checks, diagnostic):
     """Only the current lifecycle check may prescribe a restart, never a cached monitor."""
     info = checks.get("resources", {}).get("recovery")
@@ -464,6 +504,10 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
         recovery = resource_recovery(checks, diagnostic)
         if recovery:
             result.update(schema_version="usdbnode.snapshot.v4", recovery=recovery)
+    if source == "monitor" and progress and progress["schema_version"] == "usdb-console-monitor:v1":
+        disk = disk_observation(progress, now)
+        if disk:
+            result.update(schema_version="usdbnode.snapshot.v5", disk=disk)
     if mining:
         result["scopes"].append("mining.read")
         source = checks.get("mining", {})

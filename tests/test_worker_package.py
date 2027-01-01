@@ -102,6 +102,14 @@ for raw in json.load(sys.stdin):
                     action="stop_then_up", recorded_bytes=21999050752, current_bytes=17259466752,
                     controller="failed", active_services=["btc-node"]))
         assert wire.valid_snapshot(full)
+        journal = dict(full, schema_version=wire.DISK, disk=dict(status="available", at_ms=1,
+                       counts={"io_error": 2}, truncated=False))
+        assert wire.valid_snapshot(journal)
+        assert wire.negotiate(journal, wire.DIAGNOSTICS, wire.ACTIVITY, wire.RECOVERY, wire.DISK) == journal
+        assert wire.negotiate(journal, wire.DIAGNOSTICS, wire.ACTIVITY, wire.RECOVERY) == full
+        assert not wire.valid_snapshot(dict(journal, disk=dict(journal["disk"], counts={"private": 1})))
+        assert not wire.valid_snapshot(dict(journal, disk=dict(journal["disk"], message="private")))
+        assert not wire.valid_snapshot(dict(journal, schema_version=wire.RECOVERY))
         assert wire.negotiate(full, wire.DIAGNOSTICS, wire.ACTIVITY, wire.RECOVERY) == full
         assert wire.negotiate(full, wire.DIAGNOSTICS, wire.ACTIVITY) == rich
         assert wire.negotiate(full, wire.DIAGNOSTICS) == new

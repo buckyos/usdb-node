@@ -26,6 +26,7 @@ pub(crate) const V2: &str = "usdbnode.snapshot.v2";
 /// Optional progress and runtime evidence for clients supporting the activity panel.
 pub(crate) const V3: &str = "usdbnode.snapshot.v3";
 /// A resource conflict can be actionable even without a live progress sample.
+pub(crate) const V5: &str = "usdbnode.snapshot.v5";
 pub(crate) const V4: &str = "usdbnode.snapshot.v4";
 
 #[derive(Debug, Copy, Clone)]
@@ -159,6 +160,7 @@ impl Source {
             && value["schema_version"] != V2
             && value["schema_version"] != V3
             && value["schema_version"] != V4
+            && value["schema_version"] != V5
         {
             return Err(Failure::Unsupported);
         }
@@ -180,6 +182,11 @@ impl Source {
         }
         if now - observed > MAX_AGE {
             return Err(Failure::Stale);
+        }
+        if let Some(at) = value["disk"]["at_ms"].as_u64()
+            && (at > published || now - at > 180_000)
+        {
+            value["disk"] = json!({"status": "stale"});
         }
         // Replacing a collector directory must not silently retarget an open session.
         let binding = json!([value["node_id"], value["network"]]);

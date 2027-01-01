@@ -565,7 +565,7 @@ class AppTest(unittest.TestCase):
                 page.get_by_role("button", name="刷新").click()
                 page.get_by_text("832,533 / 935,000 区块", exact=True).wait_for()
                 self.assertNotIn("部分采样超时", page.inner_text("body"))
-                fixture.data.pop("activity")
+                saved_activity = fixture.data.pop("activity")
                 fixture.data.update(
                     schema_version=w.DIAGNOSTICS,
                     state="blocked",
@@ -581,11 +581,15 @@ class AppTest(unittest.TestCase):
                     page.screenshot(
                         path=folder / "resource-blocked.png", full_page=True
                     )
-                fixture.data.update(schema_version=w.RECOVERY, recovery=recovery())
+                fixture.data.update(schema_version=w.DISK, recovery=recovery(), activity=saved_activity,
+                                    disk=dict(status="unavailable", at_ms=fixture.data["observed_at_ms"],
+                                              reason="JOURNAL_PERMISSION"))
                 fixture.write()
                 page.get_by_role("button", name="刷新").click()
                 page.get_by_text("内存缩减，需重新分配资源", exact=True).wait_for()
                 page.get_by_text("154,516", exact=True).first.wait_for()
+                page.get_by_text("采集不可用", exact=True).wait_for()
+                self.assertIn("监控服务无权读取系统日志", page.inner_text("body"))
                 self.assertIn("17.26 GB", page.inner_text("body"))
                 self.assertIn("-21.5%", page.inner_text("body"))
                 for width, suffix in ((320, "-small"), (1280, "")):

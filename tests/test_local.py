@@ -154,6 +154,20 @@ class LocalTests(unittest.TestCase):
         self.file.write_text(json.dumps(full))
         _, text = self.http("GET", SNAPSHOT, 200, **{"X-USDBNode-Accept-Recovery": "usdbnode.snapshot.v4"})
         self.assertEqual(json.loads(text)["recovery"], recovery())
+        headers = {"X-USDBNode-Accept-Disk": "usdbnode.snapshot.v5"}
+        full.update(schema_version="usdbnode.snapshot.v5", disk=dict(status="available", at_ms=full["observed_at_ms"],
+                    counts={"io_error": 1}, truncated=False))
+        full["activity"]["source"] = "monitor"
+        self.file.write_text(json.dumps(full))
+        _, text = self.http("GET", SNAPSHOT, 200, **headers)
+        self.assertEqual(json.loads(text)["disk"], full["disk"])
+        _, text = self.http("GET", SNAPSHOT, 200, **{"X-USDBNode-Accept-Recovery": "usdbnode.snapshot.v4"})
+        self.assertEqual(json.loads(text)["recovery"], recovery())
+        self.assertNotIn("disk", json.loads(text))
+        full["disk"]["at_ms"] = 1
+        self.file.write_text(json.dumps(full))
+        _, text = self.http("GET", SNAPSHOT, 200, **headers)
+        self.assertEqual(json.loads(text)["disk"], {"status": "stale"})
         _, text = self.http("GET", SNAPSHOT, 200)
         self.assertNotIn("recovery", json.loads(text))
         _, text = self.http("GET", SNAPSHOT, 200, **{"X-USDBNode-Accept-Activity": "usdbnode.snapshot.v3"})
@@ -229,6 +243,20 @@ class LocalTests(unittest.TestCase):
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             page.get_by_role("button", name="维护", exact=True).click()
             page.get_by_text("usdb-node down", exact=True).wait_for()
+            page.get_by_role("button", name="概览", exact=True).click()
+            full["activity"]["source"] = "monitor"
+            full.update(schema_version="usdbnode.snapshot.v5", disk=dict(status="available", at_ms=full["observed_at_ms"],
+                        counts={"io_error": 3}, truncated=True))
+            self.file.write_text(json.dumps(full))
+            page.get_by_role("button", name="刷新").click()
+            page.get_by_text("发现内核错误", exact=True).wait_for()
+            self.assertIn("块设备 I/O 错误 × 3", page.inner_text("body"))
+            self.assertIn("128 条上限", page.inner_text("body"))
+            full["disk"].update(counts={}, truncated=False)
+            self.file.write_text(json.dumps(full))
+            page.get_by_role("button", name="刷新").click()
+            page.get_by_role("button", name="维护", exact=True).click()
+            page.get_by_text("未发现匹配错误", exact=True).wait_for()
             page.get_by_role("button", name="概览", exact=True).click()
             full["recovery"] = recovery(reason="RESOURCE_CAPACITY_INSUFFICIENT", action="review",
                                         current_bytes=14000000000)

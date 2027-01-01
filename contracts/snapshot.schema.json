@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "USDBNode authorized read projections v1 through v4",
+  "title": "USDBNode authorized read projections v1 through v5",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -19,7 +19,32 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4"]
+      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4", "usdbnode.snapshot.v5"]
+    },
+    "disk": {
+      "type": "object", "additionalProperties": false, "required": ["status"],
+      "properties": {
+        "status": {"enum": ["available", "unavailable", "stale", "inactive"]},
+        "at_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "reason": {"enum": ["JOURNAL_UNSUPPORTED", "JOURNAL_PERMISSION", "JOURNAL_TIMEOUT", "JOURNAL_MISSING",
+                            "JOURNAL_INCOMPLETE", "JOURNAL_OUTPUT_LIMIT", "JOURNAL_UNAVAILABLE"]},
+        "truncated": {"type": "boolean"},
+        "counts": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "io_error": {"$ref": "#/$defs/diskCount"},
+            "ata_link_error": {"$ref": "#/$defs/diskCount"},
+            "filesystem_error": {"$ref": "#/$defs/diskCount"},
+            "filesystem_read_only": {"$ref": "#/$defs/diskCount"}
+          }
+        }
+      },
+      "oneOf": [
+        {"properties": {"status": {"const": "available"}}, "required": ["at_ms", "counts", "truncated"], "maxProperties": 4,
+         "if": {"properties": {"truncated": {"const": true}}}, "then": {"properties": {"counts": {"minProperties": 1}}}},
+        {"properties": {"status": {"const": "unavailable"}}, "required": ["at_ms", "reason"], "maxProperties": 3},
+        {"properties": {"status": {"enum": ["stale", "inactive"]}}, "maxProperties": 1}
+      ]
     },
     "recovery": {
       "type": "object", "additionalProperties": false,
@@ -273,21 +298,33 @@
   },
   "allOf": [
     {
+      "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v5"}}},
+      "then": {"required": ["activity", "disk"], "properties": {
+        "activity": {"properties": {"source": {"const": "monitor"}}}
+      }},
+      "else": {"not": {"required": ["disk"]}}
+    },
+    {
       "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v3"}}},
-      "then": {"required": ["activity"]},
-      "else": {
-        "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v4"}}},
-        "then": {"required": ["diagnostic", "recovery"], "properties": {
-          "diagnostic": {"enum": ["RESOURCE_INVALID", "RESOURCE_UNAVAILABLE"]},
-          "state": {"const": "blocked"}
-        }},
-        "else": {"not": {"required": ["activity"]}}
-      }
+      "then": {"required": ["activity"]}
+    },
+    {
+      "if": {"properties": {"schema_version": {"enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2"]}}},
+      "then": {"not": {"required": ["activity"]}}
+    },
+    {
+      "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v4"}}},
+      "then": {"required": ["recovery"]}
     },
     {
       "if": {"required": ["recovery"]},
       "then": {
-        "properties": {"schema_version": {"const": "usdbnode.snapshot.v4"}},
+        "required": ["diagnostic"],
+        "properties": {
+          "schema_version": {"enum": ["usdbnode.snapshot.v4", "usdbnode.snapshot.v5"]},
+          "diagnostic": {"enum": ["RESOURCE_INVALID", "RESOURCE_UNAVAILABLE"]},
+          "state": {"const": "blocked"}
+        },
         "if": {"properties": {"recovery": {"properties": {"reason": {"const": "RESOURCE_INVENTORY_UNAVAILABLE"}}}}},
         "then": {"properties": {"diagnostic": {"const": "RESOURCE_UNAVAILABLE"}}},
         "else": {"properties": {"diagnostic": {"const": "RESOURCE_INVALID"}}}
@@ -309,7 +346,7 @@
       "if": {"required": ["diagnostic"]},
       "then": {
         "properties": {
-          "schema_version": {"enum": ["usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4"]},
+          "schema_version": {"enum": ["usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4", "usdbnode.snapshot.v5"]},
           "incident": {"enum": ["clear", "unknown"]},
           "mining": {
             "properties": {
@@ -518,6 +555,7 @@
     }
   ],
   "$defs": {
+    "diskCount": {"type": "integer", "minimum": 1, "maximum": 128},
     "count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
     "process": {
       "type": "object", "additionalProperties": false, "required": ["state"],

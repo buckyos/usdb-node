@@ -134,3 +134,7 @@ dl dt { color: var(--muted) }
 .recovery li + li { margin-top: 5px }
 .recovery p { margin-block: 14px }
 .recovery code { background: #f0f3ff; color: #2944ab; border-radius: 5px; padding: 2px 5px; overflow-wrap: anywhere }
+.disk { overflow-wrap: anywhere }
+.disk .recovery-heading span[data-tone="error"] { color: #922c1a; background: #ffe7df }
+.disk .recovery-heading span[data-tone="normal"] { color: #27614c; background: #e5f5ee }
+.disk p { margin-block: 14px; line-height: 1.7 }

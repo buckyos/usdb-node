@@ -183,7 +183,7 @@ class Pairing(PairingLab):
         self.assertEqual(data["diagnostic"], "RESOURCE_INVALID")
         self.assertNotIn("mining", data)
         self.assertEqual(data["scopes"], w.READ)
-        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY])
+        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY, w.DISK])
         self.data.update(schema_version=w.RECOVERY, recovery=recovery())
         self.write()
         full = self.client.snapshot(row)
@@ -191,11 +191,31 @@ class Pairing(PairingLab):
         self.assertNotIn("mining", full)
         with self.assertRaisesRegex(w.Fault, "INVALID_OBSERVATION"):
             w.snapshot_check(dict(full, recovery=recovery(current_bytes=24000000000)))
+        disk = dict(status="unavailable", at_ms=full["observed_at_ms"], reason="JOURNAL_PERMISSION")
+        self.data.update(schema_version=w.DISK, disk=disk, activity=dict(source="monitor", duration_ms=1,
+                                                                       lifecycle_ms=1, processes={}))
+        self.write()
+        current = self.client.snapshot(row)
+        self.assertEqual(current["disk"], disk)
+        self.assertEqual(current["recovery"], recovery())
+        self.assertNotIn("mining", current)
+        for args, version in (((None,), w.VERSION), ((w.DIAGNOSTICS,), w.DIAGNOSTICS),
+                              ((w.DIAGNOSTICS, w.ACTIVITY), w.ACTIVITY),
+                              ((w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY), w.RECOVERY)):
+            legacy = w.negotiate(current, *args)
+            self.assertEqual(legacy["schema_version"], version)
+            self.assertNotIn("disk", legacy)
+            w.snapshot_check(legacy)
+        old_disk = dict(current, disk=dict(disk, at_ms=1))
+        w.snapshot_check(old_disk)
+        self.assertEqual(old_disk["disk"], {"status": "stale"})
         original = http.client.HTTPSConnection.request
 
         def legacy(connection, method, path, body, headers):
             headers.pop(w.ACCEPT_SNAPSHOT)
             headers.pop(w.ACCEPT_RECOVERY)
+            headers.pop(w.ACCEPT_ACTIVITY)
+            headers.pop(w.ACCEPT_DISK)
             return original(connection, method, path, body, headers)
 
         with patch.object(http.client.HTTPSConnection, "request", legacy):

@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import type { Member, Mining, NodeState, Phase, Service, Snapshot } from './api'
+import { DiskPanel } from './disk'
 import { ActivityPanel } from './activity'
 import { recoverySummary, RecoveryPanel } from './recovery'
 
@@ -267,6 +268,8 @@ export function Overview({ s, tab, navigate, remote = false }: { remote?: boolea
         </section>
       )}
       {s.recovery && (tab === 'overview' || tab === 'maintenance') && <RecoveryPanel r={s.recovery} />}
+      {s.disk && (tab === 'maintenance' || tab === 'overview') &&
+        <DiskPanel disk={s.disk} served={s.served_at_ms} detailed={tab === 'maintenance'} />}
       {(tab === 'overview' || tab === 'services') && <>
         <ActivityPanel s={s} names={names} detailed={tab === 'services'} />
         <Services s={s} />

@@ -197,6 +197,33 @@ class ProjectionTests(unittest.TestCase):
         self.progress.update(overall_state="FAILED")
         self.assertEqual(self.output(**opts)["state"], "degraded")
 
+    def test_kernel_observation_is_independent_closed_and_never_fakes_an_empty_window(self):
+        opts = dict(source="monitor", lifecycle_ms=120, duration_ms=151)
+        self.progress = monitor(self.progress)
+        self.assertNotIn("disk", self.output(**opts))
+        raw = dict(status="available", scope="host_current_boot", window_ms=86400000, at_ms=OBSERVED,
+                   errors=[dict(code="io_error", count=5, message=PRIVATE)], truncated=True, action=PRIVATE)
+        self.progress["monitor"] = dict(schema_version="usdb-node-monitor:v2", state="running", disk_health=raw)
+        sample = self.output(**opts)
+        self.assertEqual(sample["schema_version"], "usdbnode.snapshot.v5")
+        self.assertEqual(sample["state"], "ready")
+        self.assertEqual(sample["disk"], dict(status="available", at_ms=OBSERVED, counts={"io_error": 5}, truncated=True))
+        self.assertNotIn(PRIVATE, json.dumps(sample))
+        for change in (dict(scope=PRIVATE), dict(errors=None), dict(errors=[{"code": PRIVATE}]),
+                       dict(errors=raw["errors"] * 2), dict(errors=[dict(code="io_error", count=True)])):
+            with patch.dict(raw, change):
+                self.assertEqual(self.output(**opts)["disk"]["reason"], "JOURNAL_INCOMPLETE")
+        for at in (OBSERVED + 10000, OBSERVED - 180000):
+            with patch.dict(raw, dict(at_ms=at)):
+                self.assertEqual(self.output(**opts)["disk"], {"status": "stale"})
+        raw.update(status="unavailable", reason_code=PRIVATE)
+        self.assertEqual(self.output(**opts)["disk"]["reason"], "JOURNAL_UNAVAILABLE")
+        raw.update(reason_code="JOURNAL_PERMISSION")
+        self.assertEqual(self.output(**opts)["disk"]["reason"], "JOURNAL_PERMISSION")
+        self.progress["monitor"]["state"] = "stopped"
+        self.assertEqual(self.output(**opts)["disk"], {"status": "inactive"})
+        self.assertNotIn("disk", self.output(**dict(opts, source="inline")))
+
     def test_resource_recovery_requires_verified_lifecycle_and_retains_progress(self):
         self.status.update(overall_state="BLOCKED")
         raw = dict(reason="RESOURCE_REBUDGET_REQUIRED", recorded_bytes=21999050752,

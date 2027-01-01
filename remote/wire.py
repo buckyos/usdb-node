@@ -23,6 +23,8 @@ VERSION = "usdbnode.snapshot.v1"
 DIAGNOSTICS = "usdbnode.snapshot.v2"
 ACTIVITY = "usdbnode.snapshot.v3"
 RECOVERY = "usdbnode.snapshot.v4"
+DISK = "usdbnode.snapshot.v5"
+ACCEPT_DISK = "X-USDBNode-Accept-Disk"
 ACCEPT_RECOVERY = "X-USDBNode-Accept-Recovery"
 ACCEPT_SNAPSHOT = "X-USDBNode-Accept-Snapshot"
 ACCEPT_ACTIVITY = "X-USDBNode-Accept-Activity"
@@ -147,7 +149,7 @@ def approval(invite, principal, scopes, key_hash, claim_id, deadline):
 
 def validator(schema):
     # The Linux reader uses the system package. The offline Worker ships the
-    # pure Python draft-07 evaluator. Both versions use common keywords plus $defs.
+    # pure Python draft-07 evaluator. Both use common keywords plus $defs.
     try:
         from jsonschema import Draft202012Validator
     except ImportError:
@@ -178,7 +180,7 @@ valid_snapshot = validator(SCHEMA)
 
 def snapshot_check(data):
     require(
-        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS, ACTIVITY, RECOVERY),
+        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS, ACTIVITY, RECOVERY, DISK),
         "UNSUPPORTED_VERSION",
         502,
     )
@@ -192,10 +194,18 @@ def snapshot_check(data):
     current = time.time_ns() // 1_000_000
     require(observed <= published <= current + 2000, "INVALID_TIMESTAMP", 503)
     require(current - observed <= 120000, "OBSERVATION_STALE", 503)
+    at = data.get("disk", {}).get("at_ms")
+    if at is not None and (at > published or current - at > 180000):
+        data["disk"] = {"status": "stale"}
 
 
-def negotiate(data, accepted, activity=None, recovery=None):
-    """Keep the v2 request intact for readers that predate activity negotiation."""
+def negotiate(data, accepted, activity=None, recovery=None, disk=None):
+    """Drop unsupported extensions in order without mutating the source snapshot."""
+    if data["schema_version"] == DISK:
+        if disk == DISK:
+            return data
+        data = dict(data, schema_version=RECOVERY if "recovery" in data else ACTIVITY)
+        del data["disk"]
     if data["schema_version"] == RECOVERY:
         if recovery == RECOVERY:
             return data
