@@ -6,7 +6,7 @@ export function validateSnapshot(data, target) {
     data.scopes?.length === 1 && data.scopes[0] === 'node.read' && !('mining' in data),
   'BINDING_MISMATCH')
   const age = data.served_at_ms - data.observed_at_ms
-  requireCheck(data.schema_version === 'usdbnode.snapshot.v5' && data.activity?.source === 'monitor' &&
+  requireCheck(['usdbnode.snapshot.v5', 'usdbnode.snapshot.v6'].includes(data.schema_version) && data.activity?.source === 'monitor' &&
     age >= 0 && age < 120000 && data.state === 'ready' && data.disk?.status === 'available' &&
     ['bitcoin', 'balance_history', 'usdb_indexer', 'usdb_chain'].every(
       name => Number.isSafeInteger(data.components?.[name]?.current)), 'OBSERVATION_UNAVAILABLE')

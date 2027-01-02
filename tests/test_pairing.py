@@ -183,7 +183,7 @@ class Pairing(PairingLab):
         self.assertEqual(data["diagnostic"], "RESOURCE_INVALID")
         self.assertNotIn("mining", data)
         self.assertEqual(data["scopes"], w.READ)
-        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY, w.DISK])
+        self.assertEqual(client.fetch(row, "/node/v1/capabilities")["versions"], [w.VERSION, w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY, w.DISK, w.TXINDEX])
         self.data.update(schema_version=w.RECOVERY, recovery=recovery())
         self.write()
         full = self.client.snapshot(row)
@@ -197,6 +197,19 @@ class Pairing(PairingLab):
         self.write()
         current = self.client.snapshot(row)
         self.assertEqual(current["disk"], disk)
+        self.data.update(schema_version=w.TXINDEX, txindex=dict(state="DISABLED"))
+        self.write()
+        latest = self.client.snapshot(row)
+        self.assertEqual(latest["txindex"], {"state": "DISABLED"})
+        self.assertGreaterEqual(latest["served_at_ms"], current["served_at_ms"])
+        self.assertEqual(latest["observed_at_ms"], self.data["observed_at_ms"])
+        self.assertEqual(w.negotiate(latest, w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY, w.DISK),
+                         dict(current, observed_at_ms=latest["observed_at_ms"], served_at_ms=latest["served_at_ms"]))
+        with self.assertRaisesRegex(w.Fault, "INVALID_OBSERVATION"):
+            w.snapshot_check(dict(latest, txindex=dict(state="READY", index_height=1, core_height=2)))
+        self.data.pop("txindex")
+        self.data.update(schema_version=w.DISK)
+        self.write()
         self.assertEqual(current["recovery"], recovery())
         self.assertNotIn("mining", current)
         for args, version in (((None,), w.VERSION), ((w.DIAGNOSTICS,), w.DIAGNOSTICS),

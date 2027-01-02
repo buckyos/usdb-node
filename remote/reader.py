@@ -550,7 +550,7 @@ class Reader:
                     expires_at=req["expires_at"],
                     scopes=data["scopes"],
                     version=w.VERSION,
-                    versions=[w.VERSION, w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY, w.DISK],
+                    versions=[w.VERSION, w.DIAGNOSTICS, w.ACTIVITY, w.RECOVERY, w.DISK, w.TXINDEX],
                 )
             w.require(row["status"] == "active", "NOT_ACTIVE", 403)
             data["served_at_ms"] = time.time_ns() // 1_000_000
@@ -572,7 +572,7 @@ class PrivateHTTP(w.Handler):
             if self.path == "/node/v1/snapshot":
                 data = w.negotiate(
                     data, accepted, self.single(w.ACCEPT_ACTIVITY),
-                    self.single(w.ACCEPT_RECOVERY), self.single(w.ACCEPT_DISK),
+                    self.single(w.ACCEPT_RECOVERY), self.single(w.ACCEPT_DISK), self.single(w.ACCEPT_TXINDEX),
                 )
             return status, data
         if self.command == "POST" and self.path in (

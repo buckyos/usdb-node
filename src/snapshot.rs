@@ -26,8 +26,9 @@ pub(crate) const V2: &str = "usdbnode.snapshot.v2";
 /// Optional progress and runtime evidence for clients supporting the activity panel.
 pub(crate) const V3: &str = "usdbnode.snapshot.v3";
 /// A resource conflict can be actionable even without a live progress sample.
-pub(crate) const V5: &str = "usdbnode.snapshot.v5";
 pub(crate) const V4: &str = "usdbnode.snapshot.v4";
+pub(crate) const V5: &str = "usdbnode.snapshot.v5";
+pub(crate) const V6: &str = "usdbnode.snapshot.v6";
 
 #[derive(Debug, Copy, Clone)]
 pub(crate) enum Failure {
@@ -161,6 +162,7 @@ impl Source {
             && value["schema_version"] != V3
             && value["schema_version"] != V4
             && value["schema_version"] != V5
+            && value["schema_version"] != V6
         {
             return Err(Failure::Unsupported);
         }
@@ -168,6 +170,13 @@ impl Source {
             return Err(Failure::Invalid);
         }
         // Cross-field ordering is outside the JSON Schema vocabulary.
+        let index = &value["txindex"];
+        if let Some(height) = index["index_height"].as_u64() {
+            let tip = index["core_height"].as_u64().ok_or(Failure::Invalid)?;
+            if height > tip || (index["state"] == "READY" && height != tip) {
+                return Err(Failure::Invalid);
+            }
+        }
         let info = &value["recovery"];
         if info["reason"] == "RESOURCE_REBUDGET_REQUIRED"
             && info["current_bytes"].as_u64().ok_or(Failure::Invalid)?

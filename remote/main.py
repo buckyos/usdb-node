@@ -141,7 +141,7 @@ class App(w.Handler):
             self.session()
             return response[0], w.negotiate(
                 response[1], self.single(w.ACCEPT_SNAPSHOT), self.single(w.ACCEPT_ACTIVITY),
-                self.single(w.ACCEPT_RECOVERY), self.single(w.ACCEPT_DISK),
+                self.single(w.ACCEPT_RECOVERY), self.single(w.ACCEPT_DISK), self.single(w.ACCEPT_TXINDEX),
             )
         return response
 

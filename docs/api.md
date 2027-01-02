@@ -49,18 +49,21 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 
 主机按[快照契约](../contracts/snapshot.schema.json)重建有限白名单。禁止透传上游 JSON，未知字段和范围拒绝。最大 256 KiB，要求 JSON 唯一键，计数与高度限非负安全整数，超范围或缺失按未知处理，不截断。
 
-基础快照使用 `usdbnode.snapshot.v1`。v2 增加必填的 `diagnostic` 枚举。v3 要求 `activity`，可同时携带诊断。v4 只用于阻断状态的资源恢复诊断，要求 `diagnostic` 和 `recovery`，可以没有进度样本。v5 携带独立监控的 `activity` 和 `disk`，仍允许同一份快照携带符合 v4 约束的资源恢复诊断。能力查询保留 `version` 为 v1，另用 `versions` 列出支持的版本。节点读取服务、本机管理服务和 BuckyOS Worker 各自先校验输入，再按请求能力返回投影。未知输入版本直接拒绝。
+基础快照使用 `usdbnode.snapshot.v1`。v2 增加必填的 `diagnostic` 枚举。v3 要求 `activity`，可同时携带诊断。v4 只用于阻断状态的资源恢复诊断，要求 `diagnostic` 和 `recovery`，可以没有进度样本。v5 携带独立监控的 `activity` 和 `disk`，仍允许同一份快照携带符合 v4 约束的资源恢复诊断。v6 增加可选交易索引的观测 `txindex`，沿用同一份生命周期采样。能力查询保留 `version` 为 v1，另用 `versions` 列出支持的版本。节点读取服务、本机管理服务和 BuckyOS Worker 各自先校验输入，再按请求能力返回投影。未知输入版本直接拒绝。
 
 新版客户端 GET 快照时同时声明以下能力，每个请求头保留独立的版本值。
 
 | 请求头 | 值 | 未声明时 |
 | --- | --- | --- |
+| `X-USDBNode-Accept-Txindex` | `usdbnode.snapshot.v6` | 移除 `txindex` 后按实际保留的磁盘、恢复、进度、诊断字段回退至 v5 至 v1 |
 | `X-USDBNode-Accept-Disk` | `usdbnode.snapshot.v5` | 移除 `disk`，有恢复诊断时回退至 v4，否则回退至 v3 |
 | `X-USDBNode-Accept-Recovery` | `usdbnode.snapshot.v4` | 移除 `recovery`，有运行采样时回退至 v3，否则回退至 v2 |
 | `X-USDBNode-Accept-Activity` | `usdbnode.snapshot.v3` | 移除 `activity`，有诊断时回退至 v2，否则回退至 v1 |
 | `X-USDBNode-Accept-Snapshot` | `usdbnode.snapshot.v2` | v2 移除诊断，回退至 v1 |
 
 逐级降级时保持原有状态、时间和授权范围。新客户端仍可读取旧端点。节点文件读取端需要在采集器之前升级。
+
+`txindex` 只使用工具包 `status --json` 已提供的同轮观测，属于 `node.read`。状态为 `DISABLED`、`WAITING`、`INDEXING`、`READY`、`UNAVAILABLE` 或 `BLOCKED_CONFIG`。只有建索引和已追平状态携带 `index_height`、`core_height`。就绪必须同时具备同步标志、非零链高和相同的索引高度。跨高度的矛盾观测或采样超时不能继续声明就绪。该行不改变节点的整体判断，也不能证明用户可通过任意 RPC 查询交易。旧工具没有该项时页面显示“未报告”，不补采、不推测是否开启。停机确认只要求现役组件清单，若有旧进程仍在运行，依然拒绝确认停机。
 
 `disk` 只读取独立监控 `usdb-node-monitor:v2` 的 `disk_health`，使用现有 `node.read`。有效范围为宿主机本次启动内最近 24 小时。可用时只传采样时间、四种错误的计数和截断标志，采集失败时只传采样时间和固定原因枚举。没有原始日志、设备名、路径或上游提示。超过 180 秒或时间不可信时单独降为 `stale`，未运行显示 `inactive`。旧工具包未提供该证据时保持原快照版本。维护页展示采样范围与状态，概览在有错误、不可用或过期时提醒。磁盘日志不参与节点就绪或停机决策。
 
@@ -92,7 +95,7 @@ Linux 管理服务与 BuckyOS 应用后端实现同一组界面接口。前端�
 3. 先处理持久事故。明确 `DEEP_REORG_HALTED` 必须 blocked。核心数据文件系统只读时，将受影响的组件标为 failed，保留高度，整体 blocked。若无优先级更高的深度重组事故，使用 `incident=DATA_READ_ONLY`。两种阻断均禁止认证正在挖矿。事故检测未知时不能 ready。生命周期 `BLOCKED`、未完成恢复、`SNAPSHOT_INCOMPLETE` → blocked。默认保留 `DEGRADED`，仅当唯一未通过项是 Bitcoin 就绪检查且没有其他明确故障时，才按超时显示 unknown，或按预热、前台高度差分别显示 starting、syncing。使用独立进度时还需当轮生命周期的 `bitcoin_wait` 与其吻合。
 4. `UNCONFIGURED` → unconfigured，`ACTIVATION_REQUIRED` → activation_required，`READY_TO_START` → not_running，只有全停回执与新鲜清单一致才返回 stopped。保留 Bitcoin 时使用 not_running，组件行展示 Bitcoin 实况。`PREPARATION_REQUIRED` 与 `STARTING` 按当前证据显示 starting 或 syncing。
 5. `AWAITING_PEERS` 根据 membership 原因区分 SEED_REQUIRED、WAITING_FOR_PEERS 和 SYNCING。前两者用 awaiting_peers，第三种用 syncing，无法确认原因用 unknown。已确认的 FIRST_NODE 即使零连接也可正常入网，不能用 peer 数量覆盖工具判断。
-6. 仅当生命周期 READY、事故检查正常、入网为 CONNECTED 或 FIRST_NODE、四个组件均就绪且 BH 与 Indexer 的 consensus_ready 都为 true 时投影 ready。证据矛盾时回到 unknown 或有明确证据的同步状态。Bitcoin 的历史验证和 Ord 进度独立判断。
+6. 仅当生命周期 READY、事故检查正常、入网为 CONNECTED 或 FIRST_NODE、四个组件均就绪且 BH 与 Indexer 的 consensus_ready 都为 true 时投影 ready。证据矛盾时回到 unknown 或有明确证据的同步状态。Bitcoin 的历史验证和交易索引进度独立判断。
 7. 返回权限只能缩小。缺少 mining.read 时完全省略 mining，不能透过别名、错误详情或额外接口取得。已授权但未知时返回 UNKNOWN 和 null。ACTIVE 要求工作核对成功并且 work_available=true。
 
 | 评审输入 | 应看到的结论 |

@@ -108,7 +108,7 @@ function installation() {
       ['首次启动', '启动 Bitcoin，等待基线后启动索引与 USDB 链', '普通节点'],
       ['停机与移除', native ? '平台协调停止整套服务，默认保留链数据与身份' : '关闭管理页面不停止节点', '保留数据']
     ]) : rows('环境预检 · 模拟主机', [
-      ['数据盘', '总量 2 TiB，可用 1.86 TiB，未开启 Ord', '符合', 'ok'],
+      ['数据盘', '总量 2 TiB，可用 1.86 TiB，未开启交易索引', '符合', 'ok'],
       ['可用内存', '已扣除其他服务预留，剩余 48 GB', '符合', 'ok'],
       ['P2P 网络', 'USDB testnet-v1 · 31303 TCP 和 UDP', '待核对', 'warn'],
       [native ? '平台能力' : '运行环境', native ? '依赖多组件托管与安全停机机制' : 'Linux amd64 · systemd · Docker 与 Compose', native ? '未验证' : '符合', native ? 'warn' : 'ok']

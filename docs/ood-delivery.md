@@ -1,6 +1,6 @@
 # OOD 单命令安装与验收
 
-以下配置以 0.2.8 候选版本为例。0.2.5 → 0.2.6 的实机验证使用旧版连接列表。
+以下配置以 0.2.9 候选版本为例。0.2.5 → 0.2.6 的实机验证使用旧版连接列表。
 
 适用于有 Desktop 的 Linux OOD 和私有 USDB Node PIKG。运维人员先准备并核对安装目标，用户只需在自己的终端运行一条命令。脚本会执行普通登录、写入前的独立密码确认、状态回读、隔离浏览器验收和清理。只支持单个实例、空权限、保留数据的安装或升级。不会上架、分享、重建配对、申请矿工权限或启停节点。
 
@@ -8,7 +8,7 @@
 
 1. 按 [M2 打包说明](m2.md#2-生成私有测试包) 完成构建、打包和离线 `check`。核对目标机 SSH 主机密钥、Zone、账号、实例、来源版本、作者签名和包摘要。确认 CLI、Node.js 24、SDK、Chromium 和 Playwright 均为可信的 OOD 本机工具，浏览器能用正常证书访问本机 Desktop。
 2. 在 OOD 上建立仅运行账号可访问的工作目录，例如 `~/usdbnode-delivery`，权限 `0700`。将 [deploy/buckyos](../deploy/buckyos) 中的 `deploy-usdbnode`、`delivery.mjs`、`desktop.mjs`、`workflow.mjs` 放在这里。将审阅过的 Cookbook [pikg-delivery](https://github.com/buckyos/buckyos-app-cookbook/tree/6e10fdf86d9f47b79692d3393bfa522c940c04ff/tools/pikg-delivery) 目录作为同级子目录 `pikg-delivery/`。核对传输前后摘要，入口脚本使用 `0700`。脚本使用该版本的 `sessionFor` 和 `deliver`，更新 Cookbook 时需回归验证。
-3. 将本次构建目录放到工作目录下。以下合成样例使用 `candidate/delivery.json` 与 `candidate/dapp_dist/usdbnode-0.2.8.pikg`。以 `umask 077` 创建私有的 `.usdbnode/target.json`，只填写复核过的值。不要提交该目录、包或回执。
+3. 将本次构建目录放到工作目录下。以下合成样例使用 `candidate/delivery.json` 与 `candidate/dapp_dist/usdbnode-0.2.9.pikg`。以 `umask 077` 创建私有的 `.usdbnode/target.json`，只填写复核过的值。不要提交该目录、包或回执。
 
 ```json
 {
@@ -16,7 +16,7 @@
   "intent": "upgrade",
   "zone": "alice.example.test",
   "owner": "alice",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "previous": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "signer": null,

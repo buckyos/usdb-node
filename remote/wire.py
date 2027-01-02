@@ -24,6 +24,8 @@ DIAGNOSTICS = "usdbnode.snapshot.v2"
 ACTIVITY = "usdbnode.snapshot.v3"
 RECOVERY = "usdbnode.snapshot.v4"
 DISK = "usdbnode.snapshot.v5"
+TXINDEX = "usdbnode.snapshot.v6"
+ACCEPT_TXINDEX = "X-USDBNode-Accept-Txindex"
 ACCEPT_DISK = "X-USDBNode-Accept-Disk"
 ACCEPT_RECOVERY = "X-USDBNode-Accept-Recovery"
 ACCEPT_SNAPSHOT = "X-USDBNode-Accept-Snapshot"
@@ -180,12 +182,17 @@ valid_snapshot = validator(SCHEMA)
 
 def snapshot_check(data):
     require(
-        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS, ACTIVITY, RECOVERY, DISK),
+        type(data) is dict and data.get("schema_version") in (VERSION, DIAGNOSTICS, ACTIVITY, RECOVERY, DISK, TXINDEX),
         "UNSUPPORTED_VERSION",
         502,
     )
     require(valid_snapshot(data), "INVALID_OBSERVATION", 502)
     # JSON Schema bounds each number, but cannot compare two properties.
+    index = data.get("txindex", {})
+    if "index_height" in index:
+        require(index["index_height"] <= index["core_height"] and
+                (index["state"] != "READY" or index["index_height"] == index["core_height"]),
+                "INVALID_OBSERVATION", 502)
     info = data.get("recovery")
     if info and info["reason"] == "RESOURCE_REBUDGET_REQUIRED":
         require(info["current_bytes"] < info["recorded_bytes"], "INVALID_OBSERVATION", 502)
@@ -199,8 +206,15 @@ def snapshot_check(data):
         data["disk"] = {"status": "stale"}
 
 
-def negotiate(data, accepted, activity=None, recovery=None, disk=None):
+def negotiate(data, accepted, activity=None, recovery=None, disk=None, txindex=None):
     """Drop unsupported extensions in order without mutating the source snapshot."""
+    if data["schema_version"] == TXINDEX:
+        if txindex == TXINDEX:
+            return data
+        version = next((v for k, v in (("disk", DISK), ("recovery", RECOVERY), ("activity", ACTIVITY),
+                                       ("diagnostic", DIAGNOSTICS)) if k in data), VERSION)
+        data = dict(data, schema_version=version)
+        del data["txindex"]
     if data["schema_version"] == DISK:
         if disk == DISK:
             return data

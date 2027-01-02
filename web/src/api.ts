@@ -96,6 +96,9 @@ export interface Snapshot {
   state: NodeState
   membership: Member
   incident: 'clear' | 'DEEP_REORG_HALTED' | 'DATA_READ_ONLY' | 'unknown'
+  txindex?:
+    | { state: 'READY' | 'INDEXING'; index_height: number; core_height: number }
+    | { state: 'DISABLED' | 'WAITING' | 'BLOCKED_CONFIG' | 'UNAVAILABLE' }
   bitcoin_history: 'validated' | 'validating' | 'unknown'
   components: Record<
     Service,
@@ -128,6 +131,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     headers.set('X-USDBNode-Accept-Snapshot', 'usdbnode.snapshot.v2')
     headers.set('X-USDBNode-Accept-Activity', 'usdbnode.snapshot.v3')
     headers.set('X-USDBNode-Accept-Recovery', 'usdbnode.snapshot.v4')
+    headers.set('X-USDBNode-Accept-Txindex', 'usdbnode.snapshot.v6')
     headers.set('X-USDBNode-Accept-Disk', 'usdbnode.snapshot.v5')
   }
   if (init.body) headers.set('Content-Type', 'application/json')
@@ -168,7 +172,7 @@ export async function observe(signal: AbortSignal) {
   const response = await request<Snapshot>('connections/local/snapshot', {
     signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
   })
-  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2', 'usdbnode.snapshot.v3', 'usdbnode.snapshot.v4', 'usdbnode.snapshot.v5'].includes(response.schema_version))
+  if (!['usdbnode.snapshot.v1', 'usdbnode.snapshot.v2', 'usdbnode.snapshot.v3', 'usdbnode.snapshot.v4', 'usdbnode.snapshot.v5', 'usdbnode.snapshot.v6'].includes(response.schema_version))
     throw new RequestError('UNSUPPORTED_VERSION')
   if (
     response.served_at_ms < response.observed_at_ms ||

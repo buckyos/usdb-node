@@ -171,6 +171,28 @@ function progressDetail(s: Snapshot, service: Service): string {
   return c.consensus_ready ? '共识检查通过' : '等待共识就绪'
 }
 
+function TransactionIndex({ s }: { s: Snapshot }) {
+  const item = s.txindex
+  const progress = item && 'index_height' in item
+  const labels = {
+    READY: '已追平本地链',
+    INDEXING: '正在建索引',
+    DISABLED: '未启用',
+    WAITING: '等待 Bitcoin',
+    BLOCKED_CONFIG: '配置异常',
+    UNAVAILABLE: '采样不可用',
+  }
+  const phase = item?.state === 'READY' ? 'ready' : item?.state === 'INDEXING' ? 'syncing' : 'unknown'
+  return (
+    <div className="row">
+      <b>Bitcoin 交易索引</b>
+      <span>{progress ? height(item.index_height) + ' / ' + height(item.core_height) : '—'}</span>
+      <small>{progress ? '索引高度 / 本地链高' : '按交易 ID 查询 · txindex'}</small>
+      <span className={'status ' + phase}>{item ? labels[item.state] : '未报告'}</span>
+    </div>
+  )
+}
+
 function Services({ s }: { s: Snapshot }) {
   return (
     <section className="panel">
@@ -193,6 +215,7 @@ function Services({ s }: { s: Snapshot }) {
           </div>
         )
       })}
+      <TransactionIndex s={s} />
     </section>
   )
 }

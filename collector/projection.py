@@ -375,6 +375,29 @@ def lifecycle(overall, progress_state, membership, incident_state, components):
         overall, "unknown")
 
 
+def txindex_observation(value):
+    """Only project coherent evidence about the local chain. Never promote node readiness."""
+    if not isinstance(value, dict):
+        return None
+    unknown = {"state": "UNAVAILABLE"}
+    state = value.get("state")
+    enabled = value.get("enabled")
+    if state == "DISABLED" and enabled is False:
+        return {"state": state}
+    if state == "BLOCKED_CONFIG" and enabled is None:
+        return {"state": state}
+    if enabled is not True:
+        return unknown
+    if state == "WAITING":
+        return {"state": state}
+    core, index, synced = (value.get(k) for k in ("core_height", "txindex_height", "txindex_synced"))
+    if (state not in ("READY", "INDEXING") or type(synced) is not bool
+            or not all(type(h) is int and 0 <= h <= 2147483647 for h in (core, index))
+            or core == 0 or index > core or (state == "READY") != (synced and index == core)):
+        return unknown
+    return {"state": state, "core_height": core, "index_height": index}
+
+
 def project(manifest, status, progress, *, node_id, now, mining=False, pending=False, readonly=(),
             stop_receipt=None, inventory=None, source=None, lifecycle_ms=None, duration_ms=None,
             progress_timeout=False):
@@ -508,6 +531,12 @@ def project(manifest, status, progress, *, node_id, now, mining=False, pending=F
         disk = disk_observation(progress, now)
         if disk:
             result.update(schema_version="usdbnode.snapshot.v5", disk=disk)
+    index = txindex_observation(status.get("txindex"))
+    if index:
+        if index["state"] in ("READY", "INDEXING") and (
+                diagnostic or pending or state in ("stopped", "not_running", "unconfigured", "blocked")):
+            index = {"state": "UNAVAILABLE"}
+        result.update(schema_version="usdbnode.snapshot.v6", txindex=index)
     if mining:
         result["scopes"].append("mining.read")
         source = checks.get("mining", {})
@@ -542,7 +571,7 @@ def confirmed_stop(receipt, inventory, node_id, release, network, times):
         return False
     rows = inventory["services"]
     required = {"controller", "btc-node", "usdb-chain", "balance-history",
-                "usdb-indexer", "usdb-control-plane", "ord-server"}
+                "usdb-indexer", "usdb-control-plane"}
     if (not required.issubset({row["service"] for row in rows})
             or any(row["state"] not in ("STOPPED", "NOT_CREATED", "NOT_INSTALLED", "COMPLETED",
                                         "DISABLED") for row in rows)):

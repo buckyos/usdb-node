@@ -98,6 +98,7 @@ def fetch(record, path, payload=None):
             headers[w.ACCEPT_ACTIVITY] = w.ACTIVITY
             headers[w.ACCEPT_RECOVERY] = w.RECOVERY
             headers[w.ACCEPT_DISK] = w.DISK
+            headers[w.ACCEPT_TXINDEX] = w.TXINDEX
         conn.request(
             "POST" if payload is not None else "GET",
             path,

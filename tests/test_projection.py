@@ -29,6 +29,25 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(parsed, json.loads((ROOT / "contracts/examples" / f"{name}.json").read_text()))
         self.assertNotIn(PRIVATE, json.dumps(parsed))
 
+    def test_txindex_is_optional_and_never_changes_lifecycle(self):
+        self.assertNotIn("txindex", self.output())
+        sample = dict(state="READY", enabled=True, core_height=601, txindex_height=601,
+                      txindex_synced=True, unexpected=PRIVATE)
+        for updates, expected in [
+            ({}, "READY"), (dict(state="INDEXING", txindex_height=400, txindex_synced=False), "INDEXING"),
+            (dict(state="DISABLED", enabled=False), "DISABLED"), (dict(state="WAITING"), "WAITING"),
+            (dict(state="BLOCKED_CONFIG", enabled=None), "BLOCKED_CONFIG"), (dict(state="UNAVAILABLE"), "UNAVAILABLE"),
+            (dict(txindex_height=600), "UNAVAILABLE"), (dict(core_height=0, txindex_height=0), "UNAVAILABLE"),
+            (dict(txindex_height=602), "UNAVAILABLE"), (dict(txindex_synced=1), "UNAVAILABLE"),
+        ]:
+            self.status["txindex"] = dict(sample, **updates)
+            projected = self.output()
+            self.assertEqual(projected["state"], "ready")
+            self.assertEqual(projected["schema_version"], "usdbnode.snapshot.v6")
+            self.assertEqual(projected["txindex"]["state"], expected)
+            self.assertNotIn(PRIVATE, json.dumps(projected))
+            self.assertEqual("index_height" in projected["txindex"], expected in ("READY", "INDEXING"))
+
     def test_ready_and_mining(self):
         self.expected("ready")
         self.progress = monitor(self.progress)
@@ -294,6 +313,10 @@ class ProjectionTests(unittest.TestCase):
         inventory = dict(schema_version="usdb-node-top:v1", network_bundle_id="usdb-testnet-v1",
                          release_id=RELEASE, observation="available", observed_at=iso(OBSERVED),
                          services=[dict(service=name, state="NOT_CREATED") for name in services])
+        self.expected("stopped", stop_receipt=receipt, inventory=inventory)
+        inventory["services"][-1]["state"] = "RUNNING"
+        self.assertEqual(self.output(stop_receipt=receipt, inventory=inventory)["state"], "not_running")
+        inventory["services"].pop()
         self.expected("stopped", stop_receipt=receipt, inventory=inventory)
         inventory["services"][1]["state"] = "RUNNING"
         self.assertEqual(self.output(stop_receipt=receipt, inventory=inventory)["state"], "not_running")

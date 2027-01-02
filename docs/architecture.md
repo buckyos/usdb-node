@@ -48,7 +48,7 @@ flowchart TB
   policy -.->|后续授权任务| executor["本机受限执行器"]
   executor -.->|固定业务操作| kit
   cli["运维 CLI"] --> kit
-  kit --> runtime["controller / Bitcoin / BH / Indexer / USDB Chain / 可选 Ord"]
+  kit --> runtime["controller / Bitcoin / BH / Indexer / USDB Chain"]
 ```
 
 - **常驻管理服务** 独立于 Compose 和节点的 up/down，单独启停与升级。默认仅本机回环加 SSH 隧道，本地管理会话和远程监听分开。用户显式启用私网接入才启用第二入口。业务节点未配置、Docker 未就绪或已停止时，管理服务仍能提供诊断。管理服务故障不改变节点的期望状态。
@@ -88,7 +88,7 @@ flowchart TB
 | 动作 | 必须复用的行为 | 完成判定 |
 | --- | --- | --- |
 | 启动 | 工具包预检和 controller，遵守 Bitcoin 前台基线、BH 与 Indexer 共识就绪及链启动条件 | 任务区分“成功提交启动”和实际就绪。同步与等待同伴是后续可见状态 |
-| 停止 | 计划停机、停止编排、释放链与索引、等待可选 Ord 写盘、按计划停止或保留 Bitcoin | 原操作完成且新进程清单符合目标。单列开机自启策略，`down` 不代表禁用自启 |
+| 停止 | 计划停机、停止编排、释放链与索引、按计划停止或保留 Bitcoin | 原操作完成且新进程清单符合目标。单列开机自启策略，`down` 不代表禁用自启 |
 | 升级 | `upgrade-plan --json` 和官方激活或恢复流程，区分 compatible、protocol_upgrade、data_rebuild、network_reset | 比对目标包、配置、实际运行版本和新状态。重建、重置、跨网络切换不进入普通远程操作 |
 | 挖矿 | 先检查公开收益地址及资格，再用原工具确认权限、计划和任务号 | 区分配置已提交、已应用、工作就绪和真实出块。首节点声明单独处理 |
 

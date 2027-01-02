@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "USDBNode authorized read projections v1 through v5",
+  "title": "USDBNode authorized read projections v1 through v6",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -19,7 +19,18 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4", "usdbnode.snapshot.v5"]
+      "enum": ["usdbnode.snapshot.v1", "usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4", "usdbnode.snapshot.v5", "usdbnode.snapshot.v6"]
+    },
+    "txindex": {
+      "type": "object", "additionalProperties": false, "required": ["state"],
+      "properties": {
+        "state": {"enum": ["READY", "INDEXING", "DISABLED", "WAITING", "BLOCKED_CONFIG", "UNAVAILABLE"]},
+        "core_height": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "index_height": {"type": "integer", "minimum": 0, "maximum": 2147483647}
+      },
+      "if": {"properties": {"state": {"enum": ["READY", "INDEXING"]}}},
+      "then": {"required": ["core_height", "index_height"]},
+      "else": {"maxProperties": 1}
     },
     "disk": {
       "type": "object", "additionalProperties": false, "required": ["status"],
@@ -298,11 +309,20 @@
   },
   "allOf": [
     {
+      "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v6"}}},
+      "then": {"required": ["txindex"]},
+      "else": {"not": {"required": ["txindex"]}}
+    },
+    {
       "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v5"}}},
-      "then": {"required": ["activity", "disk"], "properties": {
+      "then": {"required": ["disk"]}
+    },
+    {
+      "if": {"required": ["disk"]},
+      "then": {"required": ["activity"], "properties": {
+        "schema_version": {"enum": ["usdbnode.snapshot.v5", "usdbnode.snapshot.v6"]},
         "activity": {"properties": {"source": {"const": "monitor"}}}
-      }},
-      "else": {"not": {"required": ["disk"]}}
+      }}
     },
     {
       "if": {"properties": {"schema_version": {"const": "usdbnode.snapshot.v3"}}},
@@ -321,7 +341,7 @@
       "then": {
         "required": ["diagnostic"],
         "properties": {
-          "schema_version": {"enum": ["usdbnode.snapshot.v4", "usdbnode.snapshot.v5"]},
+          "schema_version": {"enum": ["usdbnode.snapshot.v4", "usdbnode.snapshot.v5", "usdbnode.snapshot.v6"]},
           "diagnostic": {"enum": ["RESOURCE_INVALID", "RESOURCE_UNAVAILABLE"]},
           "state": {"const": "blocked"}
         },
@@ -346,7 +366,7 @@
       "if": {"required": ["diagnostic"]},
       "then": {
         "properties": {
-          "schema_version": {"enum": ["usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4", "usdbnode.snapshot.v5"]},
+          "schema_version": {"enum": ["usdbnode.snapshot.v2", "usdbnode.snapshot.v3", "usdbnode.snapshot.v4", "usdbnode.snapshot.v5", "usdbnode.snapshot.v6"]},
           "incident": {"enum": ["clear", "unknown"]},
           "mining": {
             "properties": {
